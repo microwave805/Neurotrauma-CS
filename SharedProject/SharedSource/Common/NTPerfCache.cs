@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Barotrauma.LuaCs.Events;
 
 namespace Neurotrauma;
 
@@ -7,6 +8,35 @@ internal static class NTPerfCache
     internal const ulong SeenGenStep = 1UL << 8;
     internal const ulong SeenGenMask = ~0xFFUL;
     internal const ulong SeenAnyBit = 1UL << 6;
+
+    internal readonly struct StringAfflictionEntry
+    {
+        public readonly Identifier Identifier;
+        public readonly AfflictionPrefab? Prefab;
+        public readonly int AllSlotId;
+        public readonly int EffectsCount;
+        public readonly bool AffectsVitality;
+        public readonly bool HasResistanceEffects;
+        public readonly bool CanFastWrite;
+
+        public StringAfflictionEntry(
+            Identifier identifier,
+            AfflictionPrefab? prefab,
+            int allSlotId,
+            int effectsCount,
+            bool affectsVitality,
+            bool hasResistanceEffects,
+            bool canFastWrite)
+        {
+            Identifier = identifier;
+            Prefab = prefab;
+            AllSlotId = allSlotId;
+            EffectsCount = effectsCount;
+            AffectsVitality = affectsVitality;
+            HasResistanceEffects = hasResistanceEffects;
+            CanFastWrite = canFastWrite;
+        }
+    }
 
     internal readonly struct SlotEntry
     {
@@ -65,8 +95,13 @@ internal static class NTPerfCache
 
     private static readonly Dictionary<string, Identifier> identifierCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, AfflictionPrefab> afflictionPrefabCache = new(StringComparer.Ordinal);
-    private static readonly Dictionary<AfflictionPrefab, bool> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<string, StringAfflictionEntry> stringAfflictionCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<AfflictionPrefab, int> allPrefabToSlot = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabCanGrantResistance = new(ReferenceEqualityComparer.Instance);
     private static readonly HashSet<string> vitalityAfflictionIds = new(StringComparer.OrdinalIgnoreCase);
+    private static int allSlotCount;
+    private static int allSlotEpoch = 1;
     private static int vitalityListVersion;
     private static int vitalityListSyncedVersion = -1;
     private static int vitalityListSyncedCount = -1;
@@ -77,26 +112,64 @@ internal static class NTPerfCache
     [ThreadStatic]
     private static ulong fetchSeenGeneration;
 
+    internal static int AllSlotCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => allSlotCount;
+    }
+
+    internal static int AllSlotEpoch
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => allSlotEpoch;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetAllPrefabSlotId(AfflictionPrefab prefab)
+    {
+        if (allPrefabToSlot.TryGetValue(prefab, out int slot))
+        {
+            return slot;
+        }
+
+        return AssignAllPrefabSlotIdSlow(prefab);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int AssignAllPrefabSlotIdSlow(AfflictionPrefab prefab)
+    {
+        int slot = allSlotCount++;
+        allPrefabToSlot[prefab] = slot;
+        return slot;
+    }
+
     internal static void NotifyVitalityAfflictionsChanged()
     {
         vitalityListVersion++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool AffectsVitality(AfflictionPrefab prefab, string? id = null)
+    private static void EnsureVitalityCacheFresh()
     {
         var vitalityList = NTC.AfflictionsAffectingVitality;
         if (vitalityListSyncedVersion != vitalityListVersion || vitalityListSyncedCount != vitalityList.Count)
         {
             RebuildVitalityCache(vitalityList);
         }
+    }
 
-        if (prefabAffectsVitality.TryGetValue(prefab, out bool cached))
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool AffectsVitality(AfflictionPrefab prefab, string? id = null)
+    {
+        EnsureVitalityCacheFresh();
+
+        int effectsCount = prefab.effects?.Count ?? -1;
+        if (prefabAffectsVitality.TryGetValue(prefab, out var cached) && cached.EffectsCount == effectsCount)
         {
-            return cached;
+            return cached.Value;
         }
 
-        return ComputeAffectsVitalitySlow(prefab, id);
+        return ComputeAffectsVitalitySlow(prefab, id, effectsCount);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -113,16 +186,17 @@ internal static class NTPerfCache
         }
 
         prefabAffectsVitality.Clear();
+        stringAfflictionCache.Clear();
         vitalityListSyncedVersion = vitalityListVersion;
         vitalityListSyncedCount = vitalityList.Count;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool ComputeAffectsVitalitySlow(AfflictionPrefab prefab, string? id)
+    private static bool ComputeAffectsVitalitySlow(AfflictionPrefab prefab, string? id, int effectsCount)
     {
         if (prefab.AfflictionType == AfflictionPrefab.ParalysisType)
         {
-            prefabAffectsVitality[prefab] = true;
+            prefabAffectsVitality[prefab] = (true, effectsCount);
             return true;
         }
 
@@ -130,49 +204,177 @@ internal static class NTPerfCache
         if ((!string.IsNullOrEmpty(prefabId) && vitalityAfflictionIds.Contains(prefabId))
             || (!string.IsNullOrEmpty(id) && vitalityAfflictionIds.Contains(id)))
         {
-            prefabAffectsVitality[prefab] = true;
+            prefabAffectsVitality[prefab] = (true, effectsCount);
             return true;
         }
 
         List<AfflictionPrefab.Effect>? effects = prefab.effects;
         if (effects == null)
         {
+            prefabAffectsVitality[prefab] = (true, effectsCount);
             return true;
         }
 
-        int count = effects.Count;
-        if (count == 0)
+        if (effectsCount == 0)
         {
             ContentXElement? config = prefab.configElement;
+            bool result = false;
             if (config == null)
             {
-                return true;
+                result = true;
             }
-
-            foreach (ContentXElement child in config.Elements())
+            else
             {
-                if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
+                foreach (ContentXElement child in config.Elements())
                 {
-                    return true;
+                    if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (child.GetAttributeFloat("minvitalitydecrease", 0f) != 0f
+                            || child.GetAttributeFloat("maxvitalitydecrease", 0f) != 0f)
+                        {
+                            result = true;
+                            break;
+                        }
+                    }
                 }
             }
 
-            prefabAffectsVitality[prefab] = false;
-            return false;
+            prefabAffectsVitality[prefab] = (result, effectsCount);
+            return result;
         }
 
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < effectsCount; i++)
         {
             AfflictionPrefab.Effect effect = effects[i];
             if (effect.MinVitalityDecrease != 0f || effect.MaxVitalityDecrease != 0f)
             {
-                prefabAffectsVitality[prefab] = true;
+                prefabAffectsVitality[prefab] = (true, effectsCount);
                 return true;
             }
         }
 
-        prefabAffectsVitality[prefab] = false;
+        prefabAffectsVitality[prefab] = (false, effectsCount);
         return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool PrefabCanGrantResistance(AfflictionPrefab prefab)
+    {
+        int effectsCount = prefab.effects?.Count ?? -1;
+        if (prefabCanGrantResistance.TryGetValue(prefab, out var cached) && cached.EffectsCount == effectsCount)
+        {
+            return cached.Value;
+        }
+
+        return ComputeCanGrantResistanceSlow(prefab, effectsCount);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ComputeCanGrantResistanceSlow(AfflictionPrefab prefab, int effectsCount)
+    {
+        List<AfflictionPrefab.Effect>? effects = prefab.effects;
+        if (effects == null)
+        {
+            prefabCanGrantResistance[prefab] = (true, effectsCount);
+            return true;
+        }
+
+        if (effectsCount == 0)
+        {
+            ContentXElement? config = prefab.configElement;
+            bool result = false;
+            if (config == null)
+            {
+                result = true;
+            }
+            else
+            {
+                foreach (ContentXElement child in config.Elements())
+                {
+                    if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!string.IsNullOrEmpty(child.GetAttributeString("resistancefor", "")))
+                        {
+                            result = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            prefabCanGrantResistance[prefab] = (result, effectsCount);
+            return result;
+        }
+
+        for (int i = 0; i < effectsCount; i++)
+        {
+            if (!effects[i].ResistanceFor.IsDefaultOrEmpty)
+            {
+                prefabCanGrantResistance[prefab] = (true, effectsCount);
+                return true;
+            }
+        }
+
+        prefabCanGrantResistance[prefab] = (false, effectsCount);
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryGetStringAfflictionEntry(string? id, out StringAfflictionEntry entry)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            entry = new StringAfflictionEntry(Identifier.Empty, null, -1, -1, affectsVitality: true, hasResistanceEffects: true, canFastWrite: false);
+            return false;
+        }
+
+        EnsureVitalityCacheFresh();
+
+        if (stringAfflictionCache.TryGetValue(id, out entry))
+        {
+            AfflictionPrefab? p = entry.Prefab;
+            if (p != null && (p.effects?.Count ?? -1) == entry.EffectsCount)
+            {
+                return true;
+            }
+        }
+
+        return ResolveStringAfflictionEntrySlow(id, out entry);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ResolveStringAfflictionEntrySlow(string id, out StringAfflictionEntry entry)
+    {
+        Identifier identifier = GetIdentifier(id);
+        AfflictionPrefab? prefab = GetAfflictionPrefab(id);
+        if (prefab == null)
+        {
+            entry = new StringAfflictionEntry(identifier, null, -1, -1, affectsVitality: true, hasResistanceEffects: true, canFastWrite: false);
+            return false;
+        }
+
+        int effectsCount = prefab.effects?.Count ?? -1;
+        int allSlotId = GetAllPrefabSlotId(prefab);
+        bool affectsVitality = AffectsVitality(prefab, id);
+        bool hasResistance = PrefabCanGrantResistance(prefab);
+
+        bool canFastWrite = prefab.Duration == 0f
+            && prefab.KarmaChangeOnApplied == 0f
+            && prefab.AfflictionType != AfflictionPrefab.StunType
+            && prefab.AfflictionType != AfflictionPrefab.EMPType
+            && (prefab.TargetSpecies == null || prefab.TargetSpecies.Length == 0);
+
+        entry = new StringAfflictionEntry(
+            identifier,
+            prefab,
+            allSlotId,
+            effectsCount,
+            affectsVitality,
+            hasResistance,
+            canFastWrite);
+
+        stringAfflictionCache[id] = entry;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -324,8 +526,18 @@ internal static class NTPerfCache
             resistance += MathHelper.Lerp(effect.MinResistance, effect.MaxResistance, effect.GetStrengthFactor(aff));
         }
 
-        float abilityResistance = charHealth.Character.GetAbilityResistance(prefab);
+        float abilityResistance = charHealth.Character.abilityResistances.Count == 0
+            ? 1f
+            : charHealth.Character.GetAbilityResistance(prefab);
         return 1f - (1f - resistance) * abilityResistance;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static float GetAbilityOnlyResistanceFast(CharacterHealth charHealth, AfflictionPrefab prefab)
+    {
+        return charHealth.Character.abilityResistances.Count == 0
+            ? 0f
+            : 1f - charHealth.Character.GetAbilityResistance(prefab);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -432,9 +644,39 @@ internal static class NTPerfCache
     internal static void InvalidateAfflictionCache()
     {
         afflictionPrefabCache.Clear();
+        stringAfflictionCache.Clear();
         prefabAffectsVitality.Clear();
+        prefabCanGrantResistance.Clear();
+        allPrefabToSlot.Clear();
+        allSlotCount = 0;
+        allSlotEpoch++;
         vitalityListVersion++;
         NTAfflictionIndex.Invalidate();
+        EventHookInspector.InvalidateHarmonyCache();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasEventSubscribers(IEventService? service, string eventName)
+    {
+        return EventHookInspector.HasEventSubscribers(service, eventName);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasApplyAfflictionHooks()
+    {
+        return EventHookInspector.HasApplyAfflictionHooks(LuaCsSetup.Instance?.EventService);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasApplyAfflictionHooks(IEventService? service)
+    {
+        return EventHookInspector.HasApplyAfflictionHooks(service);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasThirdPartyApplyAfflictionPatch(IEventService? service)
+    {
+        return EventHookInspector.HasThirdPartyApplyAfflictionPatch(service);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -684,6 +926,357 @@ internal static class NTPerfCache
             builtVersion = cacheVersion;
             builtRegistryCount = registry.Count;
             builtConstCount = constList.Count;
+        }
+    }
+
+    private static class EventHookInspector
+    {
+        private static readonly bool reflectionReady;
+        private static readonly FieldInfo? subscribersField;
+        private static readonly FieldInfo? legacySubscribersField;
+        private static readonly FieldInfo? aliasEventFactoryField;
+        private static readonly FieldInfo? subscribedDispatchersField;
+        private static readonly FieldInfo? luaPatcherField;
+        private static readonly FieldInfo? aliasItem1Field;
+        private static readonly ConstructorInfo? typeStringKeyStringCtor;
+        private static readonly object? applyAfflictionTypeKey;
+        private static readonly object? applyAfflictionStringKey;
+
+        private static readonly FieldInfo? patcherRegisteredField;
+        private static readonly FieldInfo? patcherCompatPrefixField;
+        private static readonly FieldInfo? patcherCompatPostfixField;
+
+        private static readonly MethodInfo? miApplyAffliction;
+        private static readonly MethodInfo? miAddLimbAfflictionLimb;
+        private static readonly MethodInfo? miAddLimbAfflictionCore;
+        private static readonly MethodInfo? miAddAffliction;
+        private static readonly bool harmonyMethodsResolved;
+
+        private static readonly Dictionary<string, object> eventNameKeyCache = new(StringComparer.Ordinal);
+
+        private static EventService? cachedEventService;
+        private static IDictionary? cachedSubscribersDict;
+        private static IDictionary? cachedLegacyDict;
+        private static IDictionary? cachedAliasDict;
+        private static ConcurrentDictionary<IEventService, IEventService>? cachedDispatchersDict;
+        private static ICollection? cachedPatcherReg;
+        private static ICollection? cachedPatcherPrefix;
+        private static ICollection? cachedPatcherPostfix;
+
+        private static bool harmonyChecked;
+        private static bool harmonyHasThirdPartyPatch;
+        private static int harmonyCheckedPatcherWatermark = -1;
+
+        static EventHookInspector()
+        {
+            const BindingFlags PrivInst = BindingFlags.Instance | BindingFlags.NonPublic;
+            const BindingFlags AnyInst = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            try
+            {
+                Type healthType = typeof(CharacterHealth);
+                miApplyAffliction = healthType.GetMethod(
+                    "ApplyAffliction",
+                    AnyInst,
+                    null,
+                    new[] { typeof(Limb), typeof(Affliction), typeof(bool), typeof(bool), typeof(bool) },
+                    null);
+                miAddLimbAfflictionLimb = healthType.GetMethod(
+                    "AddLimbAffliction",
+                    AnyInst,
+                    null,
+                    new[] { typeof(Limb), typeof(Affliction), typeof(bool), typeof(bool) },
+                    null);
+                miAddLimbAfflictionCore = healthType.GetMethod(
+                    "AddLimbAffliction",
+                    AnyInst,
+                    null,
+                    new[] { typeof(CharacterHealth.LimbHealth), typeof(Limb), typeof(Affliction), typeof(bool), typeof(bool) },
+                    null);
+                miAddAffliction = healthType.GetMethod(
+                    "AddAffliction",
+                    AnyInst,
+                    null,
+                    new[] { typeof(Affliction), typeof(bool) },
+                    null);
+
+                harmonyMethodsResolved = miApplyAffliction != null
+                    && miAddLimbAfflictionLimb != null
+                    && miAddLimbAfflictionCore != null
+                    && miAddAffliction != null;
+
+                Type eventServiceType = typeof(EventService);
+                subscribersField = eventServiceType.GetField("_subscribers", PrivInst);
+                legacySubscribersField = eventServiceType.GetField("_luaLegacyEventsSubscribers", PrivInst);
+                aliasEventFactoryField = eventServiceType.GetField("_luaAliasEventFactory", PrivInst);
+                subscribedDispatchersField = eventServiceType.GetField("_subscribedEventDispatchers", PrivInst);
+                luaPatcherField = eventServiceType.GetField("_luaPatcher", PrivInst);
+
+                Type? typeStringKeyType = eventServiceType.GetNestedType("TypeStringKey", BindingFlags.NonPublic);
+                ConstructorInfo? typeCtor = typeStringKeyType?.GetConstructor(new[] { typeof(Type) });
+                typeStringKeyStringCtor = typeStringKeyType?.GetConstructor(new[] { typeof(string) });
+
+                if (aliasEventFactoryField != null && aliasEventFactoryField.FieldType.IsGenericType)
+                {
+                    Type[] args = aliasEventFactoryField.FieldType.GetGenericArguments();
+                    if (args.Length == 2)
+                    {
+                        aliasItem1Field = args[1].GetField("Item1");
+                    }
+                }
+
+                Type? luaPatcherType = eventServiceType.Assembly.GetType("Barotrauma.LuaCs.LuaPatcherService");
+                if (luaPatcherType != null)
+                {
+                    patcherRegisteredField = luaPatcherType.GetField("registeredPatches", PrivInst);
+                    patcherCompatPrefixField = luaPatcherType.GetField("compatHookPrefixMethods", PrivInst);
+                    patcherCompatPostfixField = luaPatcherType.GetField("compatHookPostfixMethods", PrivInst);
+                }
+
+                if (subscribersField != null
+                    && legacySubscribersField != null
+                    && aliasEventFactoryField != null
+                    && subscribedDispatchersField != null
+                    && typeCtor != null
+                    && typeStringKeyStringCtor != null)
+                {
+                    applyAfflictionTypeKey = typeCtor.Invoke(new object[] { typeof(IEventCharacterApplyAffliction) });
+                    applyAfflictionStringKey = typeStringKeyStringCtor.Invoke(new object[] { "character.applyAffliction" });
+                    reflectionReady = applyAfflictionTypeKey != null && applyAfflictionStringKey != null;
+                }
+            }
+            catch
+            {
+                reflectionReady = false;
+                harmonyMethodsResolved = false;
+            }
+        }
+
+        internal static void InvalidateHarmonyCache()
+        {
+            harmonyChecked = false;
+            harmonyCheckedPatcherWatermark = -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool EnsureServiceBound(EventService eventService)
+        {
+            if (ReferenceEquals(cachedEventService, eventService))
+            {
+                return cachedSubscribersDict != null && cachedLegacyDict != null && cachedDispatchersDict != null;
+            }
+
+            return BindServiceSlow(eventService);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool BindServiceSlow(EventService eventService)
+        {
+            cachedEventService = eventService;
+            cachedSubscribersDict = subscribersField?.GetValue(eventService) as IDictionary;
+            cachedLegacyDict = legacySubscribersField?.GetValue(eventService) as IDictionary;
+            cachedAliasDict = aliasEventFactoryField?.GetValue(eventService) as IDictionary;
+            cachedDispatchersDict = subscribedDispatchersField?.GetValue(eventService) as ConcurrentDictionary<IEventService, IEventService>;
+
+            object? patcherObj = luaPatcherField?.GetValue(eventService);
+            if (patcherObj != null)
+            {
+                cachedPatcherReg = patcherRegisteredField?.GetValue(patcherObj) as ICollection;
+                cachedPatcherPrefix = patcherCompatPrefixField?.GetValue(patcherObj) as ICollection;
+                cachedPatcherPostfix = patcherCompatPostfixField?.GetValue(patcherObj) as ICollection;
+            }
+            else
+            {
+                cachedPatcherReg = null;
+                cachedPatcherPrefix = null;
+                cachedPatcherPostfix = null;
+            }
+
+            harmonyChecked = false;
+            harmonyCheckedPatcherWatermark = -1;
+
+            return cachedSubscribersDict != null && cachedLegacyDict != null && cachedDispatchersDict != null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static object GetOrCreateStringKey(string eventName)
+        {
+            if (eventNameKeyCache.TryGetValue(eventName, out object? key))
+            {
+                return key;
+            }
+
+            return CreateStringKeySlow(eventName);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static object CreateStringKeySlow(string eventName)
+        {
+            object key = typeStringKeyStringCtor!.Invoke(new object[] { eventName });
+            eventNameKeyCache[eventName] = key;
+            return key;
+        }
+
+        internal static bool HasEventSubscribers(IEventService? service, string eventName)
+        {
+            if (!reflectionReady || service is not EventService eventService || string.IsNullOrEmpty(eventName))
+            {
+                return true;
+            }
+
+            if (!EnsureServiceBound(eventService))
+            {
+                return true;
+            }
+
+            if (!cachedDispatchersDict!.IsEmpty)
+            {
+                return true;
+            }
+
+            object keyObj = GetOrCreateStringKey(eventName);
+
+            if (cachedLegacyDict![keyObj] is ICollection legacyBucket && legacyBucket.Count > 0)
+            {
+                return true;
+            }
+
+            if (cachedSubscribersDict![keyObj] is ICollection subBucket && subBucket.Count > 0)
+            {
+                return true;
+            }
+
+            if (cachedAliasDict != null && aliasItem1Field != null)
+            {
+                object? aliasTuple = cachedAliasDict[keyObj];
+                if (aliasTuple != null)
+                {
+                    object? targetKey = aliasItem1Field.GetValue(aliasTuple);
+                    if (targetKey != null && cachedSubscribersDict[targetKey] is ICollection aliasBucket && aliasBucket.Count > 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool HasApplyAfflictionHooks(IEventService? service)
+        {
+            if (HasThirdPartyApplyAfflictionPatch(service))
+            {
+                return true;
+            }
+
+            if (!reflectionReady || service is not EventService eventService)
+            {
+                return true;
+            }
+
+            if (!EnsureServiceBound(eventService))
+            {
+                return true;
+            }
+
+            if (!cachedDispatchersDict!.IsEmpty)
+            {
+                return true;
+            }
+
+            if (cachedSubscribersDict![applyAfflictionTypeKey!] is ICollection typedBucket && typedBucket.Count > 0)
+            {
+                return true;
+            }
+
+            if (cachedLegacyDict![applyAfflictionStringKey!] is ICollection legacyBucket && legacyBucket.Count > 0)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        internal static bool HasThirdPartyApplyAfflictionPatch(IEventService? service)
+        {
+            if (!harmonyMethodsResolved)
+            {
+                return true;
+            }
+
+            int watermark = 0;
+            if (reflectionReady && service is EventService eventService && EnsureServiceBound(eventService))
+            {
+                watermark = (cachedPatcherReg?.Count ?? 0)
+                    + (cachedPatcherPrefix?.Count ?? 0)
+                    + (cachedPatcherPostfix?.Count ?? 0);
+            }
+
+            if (harmonyChecked && watermark == harmonyCheckedPatcherWatermark)
+            {
+                return harmonyHasThirdPartyPatch;
+            }
+
+            return RecomputeHarmonyPatchState(watermark);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool RecomputeHarmonyPatchState(int watermark)
+        {
+            bool hasThirdParty = HasAnyPatch(miApplyAffliction!)
+                || HasAnyPatch(miAddLimbAfflictionLimb!)
+                || HasAnyPatch(miAddAffliction!)
+                || HasNonLuaCsCorePatch(miAddLimbAfflictionCore!);
+
+            harmonyHasThirdPartyPatch = hasThirdParty;
+            harmonyCheckedPatcherWatermark = watermark;
+            harmonyChecked = true;
+            return hasThirdParty;
+        }
+
+        private static bool HasAnyPatch(MethodInfo method)
+        {
+            Patches? info = Harmony.GetPatchInfo(method);
+            if (info == null)
+            {
+                return false;
+            }
+
+            return info.Prefixes.Count > 0
+                || info.Postfixes.Count > 0
+                || info.Transpilers.Count > 0
+                || info.Finalizers.Count > 0
+                || info.ILManipulators.Count > 0;
+        }
+
+        private static bool HasNonLuaCsCorePatch(MethodInfo method)
+        {
+            Patches? info = Harmony.GetPatchInfo(method);
+            if (info == null)
+            {
+                return false;
+            }
+
+            if (info.Postfixes.Count > 0
+                || info.Transpilers.Count > 0
+                || info.Finalizers.Count > 0
+                || info.ILManipulators.Count > 0)
+            {
+                return true;
+            }
+
+            for (int i = 0; i < info.Prefixes.Count; i++)
+            {
+                MethodInfo? pm = info.Prefixes[i].PatchMethod;
+                if (pm == null
+                    || !string.Equals(pm.Name, "CharacterHealth_AddLimbAffliction_Pre", StringComparison.Ordinal)
+                    || !string.Equals(pm.DeclaringType?.FullName, "Barotrauma.LuaCs.HarmonyEventPatchesService", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

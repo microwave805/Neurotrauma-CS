@@ -135,11 +135,19 @@ public class NTHumanUpdate
                 float timePassed = (float)NTHumanUpdate.GetUpdateInterval(AfflictionPriority.HIGH);
                 float deltaTime = timePassed / 60f;
 
-                ntHuman.PreHook(deltaTime);
-                ntHuman.UpdateStats(deltaTime);
-                List<KeyValuePair<string, LimbType>> aff = ntHuman.FetchAfflictions(priorities);
-                ntHuman.UpdateAfflictions(aff, deltaTime);
-                ntHuman.PostHook(deltaTime);
+                try
+                {
+                    ntHuman.BeginUpdateCycle();
+                    ntHuman.PreHook(deltaTime);
+                    ntHuman.UpdateStats(deltaTime);
+                    List<KeyValuePair<string, LimbType>> aff = ntHuman.FetchAfflictions(priorities);
+                    ntHuman.UpdateAfflictions(aff, deltaTime);
+                    ntHuman.PostHook(deltaTime);
+                }
+                finally
+                {
+                    ntHuman.EndUpdateCycle();
+                }
             }
         }, (int)delay);
     }
