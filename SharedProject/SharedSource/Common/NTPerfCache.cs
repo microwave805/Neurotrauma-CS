@@ -65,12 +65,268 @@ internal static class NTPerfCache
 
     private static readonly Dictionary<string, Identifier> identifierCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, AfflictionPrefab> afflictionPrefabCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<AfflictionPrefab, bool> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
+    private static readonly HashSet<string> vitalityAfflictionIds = new(StringComparer.OrdinalIgnoreCase);
+    private static int vitalityListVersion;
+    private static int vitalityListSyncedVersion = -1;
+    private static int vitalityListSyncedCount = -1;
 
     [ThreadStatic]
     private static ulong[]? fetchSeenMarks;
 
     [ThreadStatic]
     private static ulong fetchSeenGeneration;
+
+    internal static void NotifyVitalityAfflictionsChanged()
+    {
+        vitalityListVersion++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool AffectsVitality(AfflictionPrefab prefab, string? id = null)
+    {
+        var vitalityList = NTC.AfflictionsAffectingVitality;
+        if (vitalityListSyncedVersion != vitalityListVersion || vitalityListSyncedCount != vitalityList.Count)
+        {
+            RebuildVitalityCache(vitalityList);
+        }
+
+        if (prefabAffectsVitality.TryGetValue(prefab, out bool cached))
+        {
+            return cached;
+        }
+
+        return ComputeAffectsVitalitySlow(prefab, id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RebuildVitalityCache(List<string> vitalityList)
+    {
+        vitalityAfflictionIds.Clear();
+        for (int i = 0; i < vitalityList.Count; i++)
+        {
+            string entry = vitalityList[i];
+            if (!string.IsNullOrEmpty(entry))
+            {
+                vitalityAfflictionIds.Add(entry);
+            }
+        }
+
+        prefabAffectsVitality.Clear();
+        vitalityListSyncedVersion = vitalityListVersion;
+        vitalityListSyncedCount = vitalityList.Count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ComputeAffectsVitalitySlow(AfflictionPrefab prefab, string? id)
+    {
+        if (prefab.AfflictionType == AfflictionPrefab.ParalysisType)
+        {
+            prefabAffectsVitality[prefab] = true;
+            return true;
+        }
+
+        string prefabId = prefab.Identifier.Value;
+        if ((!string.IsNullOrEmpty(prefabId) && vitalityAfflictionIds.Contains(prefabId))
+            || (!string.IsNullOrEmpty(id) && vitalityAfflictionIds.Contains(id)))
+        {
+            prefabAffectsVitality[prefab] = true;
+            return true;
+        }
+
+        List<AfflictionPrefab.Effect>? effects = prefab.effects;
+        if (effects == null)
+        {
+            return true;
+        }
+
+        int count = effects.Count;
+        if (count == 0)
+        {
+            ContentXElement? config = prefab.configElement;
+            if (config == null)
+            {
+                return true;
+            }
+
+            foreach (ContentXElement child in config.Elements())
+            {
+                if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            prefabAffectsVitality[prefab] = false;
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            AfflictionPrefab.Effect effect = effects[i];
+            if (effect.MinVitalityDecrease != 0f || effect.MaxVitalityDecrease != 0f)
+            {
+                prefabAffectsVitality[prefab] = true;
+                return true;
+            }
+        }
+
+        prefabAffectsVitality[prefab] = false;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Affliction? GetAfflictionFast(CharacterHealth charHealth, Identifier identifier)
+    {
+        if (identifier.IsEmpty)
+        {
+            return null;
+        }
+
+        foreach (KeyValuePair<Affliction, CharacterHealth.LimbHealth> kvp in charHealth.afflictions)
+        {
+            if (kvp.Key.Prefab.Identifier == identifier)
+            {
+                return kvp.Key;
+            }
+        }
+
+        return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Affliction? GetAfflictionOnLimbFast(CharacterHealth charHealth, Identifier identifier, Limb limb)
+    {
+        if (identifier.IsEmpty)
+        {
+            return null;
+        }
+
+        var limbHealths = charHealth.limbHealths;
+        int healthIndex = limb.HealthIndex;
+        if ((uint)healthIndex >= (uint)limbHealths.Count)
+        {
+            return charHealth.GetAffliction(identifier, limb);
+        }
+
+        CharacterHealth.LimbHealth targetLimbHealth = limbHealths[healthIndex];
+        foreach (KeyValuePair<Affliction, CharacterHealth.LimbHealth> kvp in charHealth.afflictions)
+        {
+            if (ReferenceEquals(kvp.Value, targetLimbHealth) && kvp.Key.Prefab.Identifier == identifier)
+            {
+                return kvp.Key;
+            }
+        }
+
+        return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Affliction? GetAfflictionByPrefabFast(CharacterHealth charHealth, AfflictionPrefab prefab)
+    {
+        foreach (KeyValuePair<Affliction, CharacterHealth.LimbHealth> kvp in charHealth.afflictions)
+        {
+            if (kvp.Value == null && ReferenceEquals(kvp.Key.Prefab, prefab))
+            {
+                return kvp.Key;
+            }
+        }
+
+        return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Affliction? GetAfflictionOnLimbByPrefabFast(CharacterHealth charHealth, AfflictionPrefab prefab, Limb limb)
+    {
+        var limbHealths = charHealth.limbHealths;
+        int healthIndex = limb.HealthIndex;
+        if ((uint)healthIndex >= (uint)limbHealths.Count)
+        {
+            return null;
+        }
+
+        CharacterHealth.LimbHealth targetLimbHealth = limbHealths[healthIndex];
+        foreach (KeyValuePair<Affliction, CharacterHealth.LimbHealth> kvp in charHealth.afflictions)
+        {
+            if (ReferenceEquals(kvp.Value, targetLimbHealth) && ReferenceEquals(kvp.Key.Prefab, prefab))
+            {
+                return kvp.Key;
+            }
+        }
+
+        return null;
+    }
+
+    internal static float GetResistanceFast(CharacterHealth charHealth, AfflictionPrefab prefab, LimbType limbType)
+    {
+        float resistance = 0f;
+        Identifier targetId = prefab.Identifier;
+        Identifier targetType = prefab.AfflictionType;
+
+        foreach (KeyValuePair<Affliction, CharacterHealth.LimbHealth> kvp in charHealth.afflictions)
+        {
+            Affliction aff = kvp.Key;
+            if (aff.Strength < aff.Prefab.ActivationThreshold)
+            {
+                continue;
+            }
+
+            AfflictionPrefab.Effect? effect = aff.GetActiveEffect();
+            if (effect == null)
+            {
+                continue;
+            }
+
+            ImmutableArray<Identifier> resistanceFor = effect.ResistanceFor;
+            if (resistanceFor.IsDefaultOrEmpty)
+            {
+                continue;
+            }
+
+            bool matches = false;
+            for (int i = 0; i < resistanceFor.Length; i++)
+            {
+                Identifier rId = resistanceFor[i];
+                if (rId == targetId || rId == targetType)
+                {
+                    matches = true;
+                    break;
+                }
+            }
+
+            if (!matches)
+            {
+                continue;
+            }
+
+            if (limbType != LimbType.None)
+            {
+                ImmutableArray<LimbType> resistanceLimbs = effect.ResistanceLimbs;
+                if (!resistanceLimbs.IsDefaultOrEmpty)
+                {
+                    bool limbMatch = false;
+                    for (int i = 0; i < resistanceLimbs.Length; i++)
+                    {
+                        if (resistanceLimbs[i] == limbType)
+                        {
+                            limbMatch = true;
+                            break;
+                        }
+                    }
+
+                    if (!limbMatch)
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            resistance += MathHelper.Lerp(effect.MinResistance, effect.MaxResistance, effect.GetStrengthFactor(aff));
+        }
+
+        float abilityResistance = charHealth.Character.GetAbilityResistance(prefab);
+        return 1f - (1f - resistance) * abilityResistance;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Identifier GetIdentifier(string? id)
@@ -176,6 +432,8 @@ internal static class NTPerfCache
     internal static void InvalidateAfflictionCache()
     {
         afflictionPrefabCache.Clear();
+        prefabAffectsVitality.Clear();
+        vitalityListVersion++;
         NTAfflictionIndex.Invalidate();
     }
 

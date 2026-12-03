@@ -113,34 +113,7 @@ namespace Neurotrauma
         /// <returns>One of the Left/Right, Arm/Leg or Head/Torso Limbs.</returns>
         public static LimbType NormalizeLimbType(LimbType GivenLimbType) // Our beloved one and only normalize limb type.
         {
-            if (LimbsToCheck.Contains(GivenLimbType)) { return GivenLimbType; }
-
-            if (GivenLimbType == LimbType.LeftHand || GivenLimbType == LimbType.LeftForearm)
-            {
-                return LimbType.LeftArm;
-            }
-
-            if (GivenLimbType == LimbType.RightHand || GivenLimbType == LimbType.RightForearm)
-            {
-                return LimbType.RightArm;
-            }
-
-            if (GivenLimbType == LimbType.LeftFoot || GivenLimbType == LimbType.LeftThigh)
-            {
-                return LimbType.LeftLeg;
-            }
-
-            if (GivenLimbType == LimbType.RightFoot || GivenLimbType == LimbType.RightThigh)
-            {
-                return LimbType.RightLeg;
-            }
-
-            if (GivenLimbType == LimbType.Waist)
-            {
-                return LimbType.Torso;
-            }
-
-            return GivenLimbType;
+            return NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
         }
 
         /// <summary>
@@ -271,8 +244,8 @@ namespace Neurotrauma
         /// <returns></returns>
         public static float GetResistance(Character Character, string Identifier, LimbType GivenLimbType = LimbType.Torso) // Only returns health Resistance
         {
-            AfflictionPrefab Prefab = AfflictionPrefab.Prefabs[Identifier];
-            return Character.CharacterHealth.GetResistance(Prefab, GivenLimbType);
+            AfflictionPrefab Prefab = NTPerfCache.GetAfflictionPrefab(Identifier) ?? AfflictionPrefab.Prefabs[NTPerfCache.GetIdentifier(Identifier)];
+            return NTPerfCache.GetResistanceFast(Character.CharacterHealth, Prefab, GivenLimbType);
         }
 
         /// <summary>
@@ -784,7 +757,7 @@ namespace Neurotrauma
         /// <returns></returns>
         public static bool ItemHasTag(Item Item, string Tag)
         {
-            return Item != null && Item.HasTag(Tag.ToIdentifier());
+            return Item != null && Item.HasTag(NTPerfCache.GetIdentifier(Tag));
         }
 
         /// <summary>
@@ -1016,32 +989,32 @@ namespace Neurotrauma
 
         public static float GetSkillLevel(Character Character, string SkillType)
         {
-            return GetSkillLevel(Character, SkillType.ToIdentifier());
+            return GetSkillLevel(Character, NTPerfCache.GetIdentifier(SkillType));
         }
 
         public static float GetBaseSkillLevel(Character Character, string SkillType)
         {
-            return GetBaseSkillLevel(Character, SkillType.ToIdentifier());
+            return GetBaseSkillLevel(Character, NTPerfCache.GetIdentifier(SkillType));
         }
 
         public static bool GetSkillRequirementMet(Character Character, string SkillType, float RequiredAmount)
         {
-            return GetSkillRequirementMet(Character, SkillType.ToIdentifier(), RequiredAmount);
+            return GetSkillRequirementMet(Character, NTPerfCache.GetIdentifier(SkillType), RequiredAmount);
         }
 
         public static void GiveSkill(Character Character, string SkillType, float Amount)
         {
-            GiveSkill(Character, SkillType.ToIdentifier(), Amount);
+            GiveSkill(Character, NTPerfCache.GetIdentifier(SkillType), Amount);
         }
 
         public static void GiveSkillScaled(Character Character, string SkillType, float Amount)
         {
-            GiveSkillScaled(Character, SkillType.ToIdentifier(), Amount);
+            GiveSkillScaled(Character, NTPerfCache.GetIdentifier(SkillType), Amount);
         }
 
         public static string GetText(string Identifier)
         {
-            return GetText(Identifier.ToIdentifier());
+            return GetText(NTPerfCache.GetIdentifier(Identifier));
         }
 
         // For performances reason the check is cached in NTInfo to avoid looping all the time
@@ -1063,10 +1036,10 @@ namespace Neurotrauma
         {
             if (IsNTSPEnabled() && NTConfig.Get("NTCS_SurgeryPlus_enableSurgerySkill", false))
             {
-                return Math.Max(5f, Math.Max(GetSkillLevel(Character, "surgery".ToIdentifier()), GetSkillLevel(Character, "medical".ToIdentifier()) / 4));
+                return Math.Max(5f, Math.Max(GetSkillLevel(Character, NTPerfCache.GetIdentifier("surgery")), GetSkillLevel(Character, NTPerfCache.GetIdentifier("medical")) / 4));
             }
 
-            return GetSkillLevel(Character, "medical".ToIdentifier());
+            return GetSkillLevel(Character, NTPerfCache.GetIdentifier("medical"));
         }
 
         /// <summary>
@@ -1107,11 +1080,11 @@ namespace Neurotrauma
         {
             if (IsNTSPEnabled() && NTConfig.Get("NTCS_SurgeryPlus_enableSurgerySkill", true))
             {
-                Character.Info.IncreaseSkillLevel("surgery".ToIdentifier(), Amount);
+                Character.Info.IncreaseSkillLevel(NTPerfCache.GetIdentifier("surgery"), Amount);
             }
             else
             {
-                Character.Info.IncreaseSkillLevel("medical".ToIdentifier(), Amount/4);
+                Character.Info.IncreaseSkillLevel(NTPerfCache.GetIdentifier("medical"), Amount/4);
             }
         }
 
@@ -1160,7 +1133,7 @@ namespace Neurotrauma
         /// <returns>True if the talent is present, else False.</returns>
         public static bool HasTalent(Character Character, string Talent)
         {
-            return Character.HasTalent(Talent.ToIdentifier());
+            return Character.HasTalent(NTPerfCache.GetIdentifier(Talent));
         }
 
         /// <summary>
@@ -1297,6 +1270,53 @@ namespace Neurotrauma
         }
 
         // ---------------------------------------- Affliction Related Helper Functions -------------------------------------------------- \\
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static LimbType ResolveLegAmputationLimb(Character target, LimbType limbType)
+        {
+            switch (limbType)
+            {
+                case LimbType.LeftLeg:
+                case LimbType.LeftFoot:
+                    return LimbIsAmputated(target, limbType) ? LimbType.LeftThigh : limbType;
+                case LimbType.RightLeg:
+                case LimbType.RightFoot:
+                    return LimbIsAmputated(target, limbType) ? LimbType.RightThigh : limbType;
+                default:
+                    return limbType;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ApplyAfflictionInternal(
+            Character target,
+            CharacterHealth charHealth,
+            Limb realLimb,
+            AfflictionPrefab prefab,
+            Affliction affliction,
+            bool allowStacking,
+            bool recalculateVitality)
+        {
+            if (!prefab.LimbSpecific && !recalculateVitality)
+            {
+                if (target.GodMode || (!prefab.IsBuff && charHealth.Unkillable))
+                {
+                    return;
+                }
+
+                charHealth.AddLimbAffliction(null, null, affliction, allowStacking, false);
+                return;
+            }
+
+            charHealth.ApplyAffliction(
+                realLimb,
+                affliction,
+                allowStacking,
+                false,
+                recalculateVitality
+            );
+        }
+
         /// <summary>
         /// Checks a character for a specific affliction.
         /// </summary>
@@ -1306,25 +1326,13 @@ namespace Neurotrauma
         /// <returns>True if the Affliction is present, else False.</returns>
         public static bool HasAffliction(Character Character, string Identifier = "", float MinAmount = 0)
         {
-            if (Identifier == "" || Character.CharacterHealth == null) 
-            { 
-                return false; 
-            }
-
-            // Is the affliction null?
-            Affliction Aff = GetAffliction(Character, Identifier);
-            if (Aff == null) 
-            { 
-                return false; 
-            } 
-
-            float AffStrength = Aff.Strength;
-            if (AffStrength >= MinAmount)
+            if (string.IsNullOrEmpty(Identifier) || Character?.CharacterHealth == null)
             {
-                return true;
+                return false;
             }
 
-            return false;
+            Affliction? Aff = NTPerfCache.GetAfflictionFast(Character.CharacterHealth, NTPerfCache.GetIdentifier(Identifier));
+            return Aff != null && Aff.Strength >= MinAmount;
         }
 
         /// <summary>
@@ -1339,33 +1347,14 @@ namespace Neurotrauma
         {
             if (string.IsNullOrEmpty(AfflictionID) || Target?.CharacterHealth == null) return false;
 
-            if (LimbIsAmputated(Target, GivenLimbType))
-            {
-                switch (GivenLimbType)
-                {
-
-                    case LimbType.LeftLeg:
-                    case LimbType.LeftThigh:
-                    case LimbType.LeftFoot:
-                        GivenLimbType = LimbType.LeftThigh;
-                        break;
-                    case LimbType.RightLeg:
-                    case LimbType.RightThigh:
-                    case LimbType.RightFoot:
-                        GivenLimbType = LimbType.RightThigh;
-                        break;
-                }
-            }
+            GivenLimbType = ResolveLegAmputationLimb(Target, GivenLimbType);
 
             Limb? limb = Target.AnimController.GetLimb(GivenLimbType);
             if (limb == null) return false;
 
-            Affliction aff = Target.CharacterHealth.GetAffliction(AfflictionID.ToIdentifier(), limb);
+            Affliction? aff = NTPerfCache.GetAfflictionOnLimbFast(Target.CharacterHealth, NTPerfCache.GetIdentifier(AfflictionID), limb);
             return aff != null && aff.Strength >= MinAmount;
         }
-
-        private static readonly List<List<LimbType>> LocalLimbsToCheck = [[LimbType.LeftArm, LimbType.LeftForearm, LimbType.LeftHand],[LimbType.RightArm, LimbType.RightForearm, LimbType.RightHand],
-                                                        [LimbType.LeftLeg, LimbType.LeftThigh, LimbType.LeftFoot],[LimbType.RightLeg, LimbType.RightThigh, LimbType.RightFoot]];
 
         /// <summary>
         /// Checks to see if an Extremity has an affliction.
@@ -1377,32 +1366,24 @@ namespace Neurotrauma
         /// <returns>True if the Affliction is present, else False.</returns>
         public static bool HasAfflictionExtremity(Character Target, string AfflictionID, LimbType GivenLimbType = LimbType.Torso, double MinAmount = 0.5)
         {
-            Affliction? Aff = null;
-
-            foreach (List<LimbType> SubList in LocalLimbsToCheck)
+            Affliction? Aff = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType) switch
             {
-                if (HF.NormalizeLimbType(GivenLimbType) == SubList[0])
-                {
-                    Aff = GetAfflictionLimb(Target,AfflictionID, SubList[0]);
-                    if (Aff == null)
-                    {
-                        Aff = GetAfflictionLimb(Target, AfflictionID, SubList[1]);
-                    }
-                    if (Aff == null)
-                    {
-                        Aff = GetAfflictionLimb(Target, AfflictionID, SubList[2]);
-                    }
-                    break; // We can end the for loop, we found what we were looking for.
-                }
-            }
+                LimbType.LeftArm => GetAfflictionLimb(Target, AfflictionID, LimbType.LeftArm)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.LeftForearm)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.LeftHand),
+                LimbType.RightArm => GetAfflictionLimb(Target, AfflictionID, LimbType.RightArm)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.RightForearm)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.RightHand),
+                LimbType.LeftLeg => GetAfflictionLimb(Target, AfflictionID, LimbType.LeftLeg)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.LeftThigh)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.LeftFoot),
+                LimbType.RightLeg => GetAfflictionLimb(Target, AfflictionID, LimbType.RightLeg)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.RightThigh)
+                    ?? GetAfflictionLimb(Target, AfflictionID, LimbType.RightFoot),
+                _ => null
+            };
 
-            bool Res = false;
-            if (Aff != null)
-            {
-                Res = Aff.Strength >= MinAmount;
-            }
-
-            return Res;
+            return Aff != null && Aff.Strength >= MinAmount;
         }
 
         /// <summary>
@@ -1413,7 +1394,13 @@ namespace Neurotrauma
         /// <returns>Returns a Barotrauma Affliction if present.</returns>
         public static Affliction GetAffliction(Character Target, String AfflictionID = "")
         {
-            return Target.CharacterHealth.GetAffliction(AfflictionID); // No error handling on this one, gonna need someone smarter to do that.
+            Identifier identifier = NTPerfCache.GetIdentifier(AfflictionID);
+            if (identifier.IsEmpty)
+            {
+                return null!;
+            }
+
+            return NTPerfCache.GetAfflictionFast(Target.CharacterHealth, identifier)!;
         }
 
         /// <summary>
@@ -1425,31 +1412,14 @@ namespace Neurotrauma
         /// <returns>Returns a Barotrauma Affliction if present.</returns>
         public static Affliction ?GetAfflictionLimb(Character Target, String AfflictionID, LimbType GivenLimbType = LimbType.Torso)
         {
-
             if (Target == null || Target.CharacterHealth == null || Target.IdFreed) return null;
 
-            if (LimbIsAmputated(Target, GivenLimbType))
-            {
-                switch (GivenLimbType)
-                {
-
-                    case LimbType.LeftLeg:
-                    case LimbType.LeftThigh:
-                    case LimbType.LeftFoot:
-                        GivenLimbType = LimbType.LeftThigh;
-                        break;
-                    case LimbType.RightLeg:
-                    case LimbType.RightThigh:
-                    case LimbType.RightFoot:
-                        GivenLimbType = LimbType.RightThigh;
-                        break;
-                }
-            }
+            GivenLimbType = ResolveLegAmputationLimb(Target, GivenLimbType);
 
             Limb? RealLimb = Target.AnimController.GetLimb(GivenLimbType, excludeSevered: false);
             if (RealLimb == null) return null;
 
-            return Target.CharacterHealth.GetAffliction(AfflictionID.ToIdentifier(), RealLimb);
+            return NTPerfCache.GetAfflictionOnLimbFast(Target.CharacterHealth, NTPerfCache.GetIdentifier(AfflictionID), RealLimb);
         }
 
         /// <summary>
@@ -1500,6 +1470,11 @@ namespace Neurotrauma
         /// <param name="Aggressor">Possible aggressor that caused the affliction.</param>
         public static void AddAffliction(Character Target, string AfflictionID, float Strength, Character ?Aggressor = null)
         {
+            if (Strength == 0f)
+            {
+                return;
+            }
+
             float prev = GetAfflictionStrength(Target, AfflictionID, 0f);
             SetAffliction(Target, AfflictionID, prev + Strength, Aggressor == null ? Target : Aggressor);
         }
@@ -1528,29 +1503,13 @@ namespace Neurotrauma
         /// <param name="PreviousStrength">Previous strength if hardcoded.</param>
         public static void SetAfflictionLimb(Character Target, string AfflictionID, LimbType GivenLimbType, float Strength, Character ?Aggressor = null, float PreviousStrength = 0)
         {
-            if (LimbIsAmputated(Target, GivenLimbType))
-            {
-                switch (GivenLimbType)
-                {
-
-                    case LimbType.LeftLeg:
-                    case LimbType.LeftThigh:
-                    case LimbType.LeftFoot:
-                        GivenLimbType = LimbType.LeftThigh;
-                        break;
-                    case LimbType.RightLeg:
-                    case LimbType.RightThigh:
-                    case LimbType.RightFoot:
-                        GivenLimbType = LimbType.RightThigh;
-                        break;
-                }
-            }
+            GivenLimbType = ResolveLegAmputationLimb(Target, GivenLimbType);
 
             Limb? RealLimb = Target.AnimController.GetLimb(GivenLimbType, excludeSevered: false);
             if (RealLimb == null) return;
 
-            // This Error was in the original but not ported for some reason?
-            if (!AfflictionPrefab.Prefabs.TryGet(AfflictionID, out AfflictionPrefab? Prefab) || Prefab == null || Target == null || Target.CharacterHealth == null)
+            AfflictionPrefab? Prefab = NTPerfCache.GetAfflictionPrefab(AfflictionID);
+            if (Prefab == null || Target == null || Target.CharacterHealth == null)
             {
                 HF.PrintError(string.Format(
                     "Can't apply affliction to character limb\ncharacter = {0}, limbtype = {1}, affliction = {2}, strength = {3}",
@@ -1562,24 +1521,51 @@ namespace Neurotrauma
                 return;
             }
 
-            float Resistance = Target.CharacterHealth.GetResistance(Prefab, GivenLimbType);
+            CharacterHealth charHealth = Target.CharacterHealth;
+            float normalizedStrength = NormalizeFloat(Strength);
+
+            Affliction? existing = Prefab.LimbSpecific
+                ? NTPerfCache.GetAfflictionOnLimbByPrefabFast(charHealth, Prefab, RealLimb)
+                : NTPerfCache.GetAfflictionByPrefabFast(charHealth, Prefab);
+
+            if (existing == null)
+            {
+                if (normalizedStrength <= 0f)
+                {
+                    return;
+                }
+            }
+            else if (Prefab.Duration == 0f && existing != charHealth.stunAffliction)
+            {
+                if (normalizedStrength <= 0f && existing.Strength <= 0f)
+                {
+                    if (Aggressor == null || Aggressor == Target || existing.Source == Aggressor)
+                    {
+                        return;
+                    }
+                }
+                else if (charHealth.MaxVitality == 100f && normalizedStrength > 0f)
+                {
+                    float expected = Math.Clamp(normalizedStrength, 0f, Prefab.MaxStrength);
+                    if (existing.Strength == expected && (Aggressor == null || Aggressor == Target || existing.Source == Aggressor))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            float Resistance = NTPerfCache.GetResistanceFast(charHealth, Prefab, GivenLimbType);
             if (Resistance >= 1)
             {
                 return;
             }
 
             // Flip the resistances effects so we get the right values accounting for them
-            float ScaledStrength = Strength * Target.CharacterHealth.MaxVitality / 100 / (1 - Resistance);
-            Affliction Affliction = Prefab.Instantiate(HF.NormalizeFloat(ScaledStrength), Aggressor);
-            bool RecalculateVitality = NTC.AfflictionsAffectingVitality.Contains(AfflictionID);
+            float ScaledStrength = normalizedStrength * charHealth.MaxVitality / 100 / (1 - Resistance);
+            Affliction Affliction = Prefab.Instantiate(NormalizeFloat(ScaledStrength), Aggressor);
+            bool RecalculateVitality = NTPerfCache.AffectsVitality(Prefab, AfflictionID);
 
-            Target.CharacterHealth.ApplyAffliction(
-                RealLimb,
-                Affliction,
-                false,
-                false,
-                true
-            );
+            ApplyAfflictionInternal(Target, charHealth, RealLimb, Prefab, Affliction, false, RecalculateVitality);
         }
 
         /// <summary>
@@ -1592,24 +1578,12 @@ namespace Neurotrauma
         /// <param name="Aggressor">Possible aggressor that caused the affliction.</param>
         public static void AddAfflictionLimb(Character Target, string AfflictionID, LimbType GivenLimbType, float Strength, Character ?Aggressor = null)
         {
-
-            if (LimbIsAmputated(Target, GivenLimbType))
+            if (Strength == 0f)
             {
-                switch (GivenLimbType)
-                {
-
-                    case LimbType.LeftLeg:
-                    case LimbType.LeftThigh:
-                    case LimbType.LeftFoot:
-                        GivenLimbType = LimbType.LeftThigh;
-                        break;
-                    case LimbType.RightLeg:
-                    case LimbType.RightThigh:
-                    case LimbType.RightFoot:
-                        GivenLimbType = LimbType.RightThigh;
-                        break;
-                }
+                return;
             }
+
+            GivenLimbType = ResolveLegAmputationLimb(Target, GivenLimbType);
 
             Limb? RealLimb = Target.AnimController.GetLimb(GivenLimbType, excludeSevered: false);
             if (RealLimb == null) return;
@@ -1623,38 +1597,34 @@ namespace Neurotrauma
             {
                 Target.CharacterHealth.ReduceAfflictionOnLimb(
                     RealLimb,
-                    AfflictionID.ToIdentifier(),
-                    HF.NormalizeFloat(-Strength),
+                    NTPerfCache.GetIdentifier(AfflictionID),
+                    NormalizeFloat(-Strength),
                     null,
                     Aggressor);
 
                 return;
             }
 
-            if (!AfflictionPrefab.Prefabs.TryGet(AfflictionID, out AfflictionPrefab? Prefab) || Prefab == null || Target == null || Target.CharacterHealth == null)
+            AfflictionPrefab? Prefab = NTPerfCache.GetAfflictionPrefab(AfflictionID);
+            if (Prefab == null || Target == null || Target.CharacterHealth == null)
             {
                 return;
             }
 
-            float Resistance = Target.CharacterHealth.GetResistance(Prefab, GivenLimbType);
+            CharacterHealth charHealth = Target.CharacterHealth;
+            float Resistance = NTPerfCache.GetResistanceFast(charHealth, Prefab, GivenLimbType);
 
             if (Resistance >= 1)
             {
                 return;
             }
 
-            float ScaledStrength = Strength * Target.CharacterHealth.MaxVitality / 100 / (1 - Resistance);
+            float ScaledStrength = Strength * charHealth.MaxVitality / 100 / (1 - Resistance);
             Affliction Affliction = Prefab.Instantiate(ScaledStrength, Aggressor);
-            bool RecalculateVitality = NTC.AfflictionsAffectingVitality.Contains(AfflictionID);
+            bool RecalculateVitality = NTPerfCache.AffectsVitality(Prefab, AfflictionID);
 
             // No need to manually calculate strength, just stack it - Lukako
-            Target.CharacterHealth.ApplyAffliction(
-                RealLimb,
-                Affliction,
-                true,
-                false,
-                RecalculateVitality
-            );
+            ApplyAfflictionInternal(Target, charHealth, RealLimb, Prefab, Affliction, true, RecalculateVitality);
         }
 
         /// <summary>
@@ -2174,11 +2144,25 @@ namespace Neurotrauma
         /// <returns>True if the limb was amputated, else False.</returns>
         public static bool LimbIsAmputated(Character Character, LimbType GivenLimbType)
         {
+            LimbType Extremity = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (Extremity == LimbType.Torso || Extremity == LimbType.None)
+            {
+                return false;
+            }
+
             var Limbs = Character?.AnimController?.Limbs;
             if (Limbs == null) return false;
 
-            LimbType Extremity = NormalizeLimbType(GivenLimbType);
-            return Limbs.Any(SubLimb => SubLimb != null && SubLimb.IsSevered && NormalizeLimbType(SubLimb.type) == Extremity);
+            for (int i = 0; i < Limbs.Length; i++)
+            {
+                Limb? SubLimb = Limbs[i];
+                if (SubLimb != null && SubLimb.IsSevered && NTPerfCache.NormalizeLimbTypeFast(SubLimb.type) == Extremity)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

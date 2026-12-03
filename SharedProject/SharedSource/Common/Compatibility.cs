@@ -348,6 +348,7 @@ namespace Neurotrauma
             if (!AfflictionsAffectingVitality.Contains(Identifier))
             {
                 AfflictionsAffectingVitality.Add(Identifier);
+                NTPerfCache.NotifyVitalityAfflictionsChanged();
             }
         }
 
