@@ -241,6 +241,44 @@ public class NTHuman
         return;
     }
 
+    private Limb[]? cachedLimbsRef;
+    private LimbType[]? limbHealthNormalizedTypes;
+
+    private LimbType[]? GetLimbHealthNormalizedTypes(CharacterHealth charHealth)
+    {
+        var limbs = this.Human.AnimController?.Limbs;
+        if (limbs == null)
+        {
+            return null;
+        }
+
+        int lhCount = charHealth.limbHealths.Count;
+        LimbType[]? map = limbHealthNormalizedTypes;
+        if (map != null && ReferenceEquals(cachedLimbsRef, limbs) && map.Length == lhCount)
+        {
+            return map;
+        }
+
+        map = new LimbType[lhCount];
+        for (int i = 0; i < lhCount; i++)
+        {
+            LimbType resolved = LimbType.None;
+            for (int k = 0; k < limbs.Length; k++)
+            {
+                if (limbs[k].HealthIndex == i)
+                {
+                    resolved = NTPerfCache.NormalizeLimbTypeFast(limbs[k].type);
+                    break;
+                }
+            }
+            map[i] = resolved;
+        }
+
+        limbHealthNormalizedTypes = map;
+        cachedLimbsRef = limbs;
+        return map;
+    }
+
     /// <summary>
     /// First calls "Neurotrauma.HumanUpdate.FetchAfflictions" event, then returns a list of every afflictions present on the character that have are defined by Neurotrauma or its addon combined with the Limb they are on. Non limb specific afflictions are associated with thei indicator limb. Constant afflictions are added at the end.
     /// </summary>
@@ -249,70 +287,154 @@ public class NTHuman
     public List<KeyValuePair<string, LimbType>> FetchAfflictions(List<AfflictionPriority> priorities)
     {
         EventService.Call("Neurotrauma.HumanUpdate.FetchAfflictions", this, priorities);
-        IReadOnlyCollection<Affliction> afflictions = this.Human.CharacterHealth.GetAllAfflictions();
 
-        var r = new List<KeyValuePair<string, LimbType>>();
+        NTPerfCache.EnsureAfflictionIndexFresh();
 
-        foreach (var aff in this.Human.CharacterHealth.GetAllAfflictions())
+        CharacterHealth charHealth = this.Human.CharacterHealth;
+        var afflictions = charHealth.afflictions;
+        int slotCount = NTPerfCache.SlotCount;
+        var constants = NTPerfCache.GetConstantEntries();
+
+        int initialCapacity = Math.Max(afflictions.Count + NTPerfCache.ConstantSlotEstimate, 32);
+        var r = new List<KeyValuePair<string, LimbType>>(initialCapacity);
+
+        ulong[] seenMarks = NTPerfCache.AcquireFetchSeenMarks(slotCount, out ulong seenGen);
+
+        int prioMask = 0;
+        for (int i = 0; i < priorities.Count; i++)
         {
-            NTAfflictionPrefab? NTPrefab = Initialization.NTAfflLoader.Get(aff.Identifier.ToString());
-            if (NTPrefab == null) continue;
+            prioMask |= 1 << (int)priorities[i];
+        }
 
-            // Only fetch afflictions whose priority is part of this cycle
-            if (!priorities.Contains(NTPrefab.Priority)) continue;
+        if (prioMask != 0 && afflictions.Count > 0)
+        {
+            var limbHealths = charHealth.limbHealths;
+            int lhCount = limbHealths.Count;
+            LimbType[]? limbHealthTypes = GetLimbHealthNormalizedTypes(charHealth);
 
-            if (aff.Prefab.LimbSpecific)
+            foreach (var kvp in afflictions)
             {
-                r.Add(new KeyValuePair<string, LimbType>(
-                    aff.Prefab.Identifier.ToString(),
-                    HF.NormalizeLimbType(this.Human.CharacterHealth.GetAfflictionLimb(aff).type)));
-            }
-            else
-            {
-                r.Add(new KeyValuePair<string, LimbType>(
-                    aff.Prefab.Identifier.ToString(),
-                    HF.NormalizeLimbType(aff.Prefab.IndicatorLimb)));
+                Affliction aff = kvp.Key;
+                AfflictionPrefab xmlPrefab = aff.Prefab;
+                if (xmlPrefab == null) continue;
+
+                if (!NTPerfCache.TryGetNTAfflictionUnchecked(xmlPrefab, out NTAfflictionPrefab? ntPrefab))
+                {
+                    continue;
+                }
+
+                // Only fetch afflictions whose priority is part of this cycle
+                if ((prioMask & (1 << (int)ntPrefab.Priority)) == 0)
+                {
+                    continue;
+                }
+
+                LimbType limbType;
+                if (xmlPrefab.LimbSpecific)
+                {
+                    CharacterHealth.LimbHealth? limbHealth = kvp.Value;
+                    int lhIdx = -1;
+                    if (limbHealth != null && limbHealthTypes != null)
+                    {
+                        for (int i = 0; i < lhCount; i++)
+                        {
+                            if (ReferenceEquals(limbHealths[i], limbHealth))
+                            {
+                                lhIdx = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (lhIdx >= 0 && limbHealthTypes![lhIdx] != LimbType.None)
+                    {
+                        limbType = limbHealthTypes[lhIdx];
+                    }
+                    else
+                    {
+                        limbType = NTPerfCache.NormalizeLimbTypeFast(charHealth.GetAfflictionLimb(aff).type);
+                    }
+                }
+                else
+                {
+                    limbType = NTPerfCache.NormalizeLimbTypeFast(xmlPrefab.IndicatorLimb);
+                }
+
+                r.Add(new KeyValuePair<string, LimbType>(xmlPrefab.Identifier.Value, limbType));
+
+                int slotId = ntPrefab.SlotId;
+                if ((uint)slotId < (uint)seenMarks.Length)
+                {
+                    ulong entry = seenMarks[slotId];
+                    ulong prevBits = (entry & NTPerfCache.SeenGenMask) == seenGen ? (entry & 0xFFUL) : 0UL;
+                    int limbIdx = NTPerfCache.LimbTypeToIndex(limbType);
+                    ulong newBits = NTPerfCache.SeenAnyBit | (limbIdx >= 0 ? (1UL << limbIdx) : 0UL);
+                    seenMarks[slotId] = seenGen | prevBits | newBits;
+                }
             }
         }
 
-        foreach (var affID in NTAfflictions.ConstantAfflicitonPrefabs)
-        {
-            NTAfflictionPrefab? prefab = Initialization.NTAfflLoader.Get(affID);
+        var limbsToCheck = HF.LimbsToCheck;
+        int limbsCount = limbsToCheck.Count;
 
-            // technically useless check 
-            if (prefab == null) continue;
+        for (int i = 0; i < constants.Length; i++)
+        {
+            ref readonly NTPerfCache.ConstantEntry c = ref constants[i];
+            int slotId = c.SlotId;
+            ulong entry = seenMarks[slotId];
+            ulong seenBits = (entry & NTPerfCache.SeenGenMask) == seenGen ? (entry & 0xFFUL) : 0UL;
 
             // Limb specific constant affID gets called on every limbs
-            if (prefab.LimbSpecific)
+            if (c.LimbSpecific)
             {
-                foreach (var limb in HF.LimbsToCheck)
+                for (int j = 0; j < limbsCount; j++)
                 {
-                    var kvp = new KeyValuePair<string, LimbType>(affID, limb);
-
-                    if (!r.Contains(kvp)) r.Add(kvp);
+                    LimbType limb = limbsToCheck[j];
+                    int limbIdx = NTPerfCache.LimbTypeToIndex(limb);
+                    if (limbIdx >= 0)
+                    {
+                        ulong bit = 1UL << limbIdx;
+                        if ((seenBits & bit) == 0)
+                        {
+                            seenBits |= bit | NTPerfCache.SeenAnyBit;
+                            r.Add(new KeyValuePair<string, LimbType>(c.Id, limb));
+                        }
+                    }
+                    else
+                    {
+                        var kvp = new KeyValuePair<string, LimbType>(c.Id, limb);
+                        if (!r.Contains(kvp))
+                        {
+                            seenBits |= NTPerfCache.SeenAnyBit;
+                            r.Add(kvp);
+                        }
+                    }
                 }
-
-
-            } else
-            {
-                if (!r.Any(x => x.Key == affID))
-                {
-                    AfflictionPrefab? i = AfflictionPrefab.Prefabs.Find(x => x.Identifier == affID);
-
-                    if (i == null) continue;
-
-                    var kvp = new KeyValuePair<string, LimbType>(affID, i.IndicatorLimb);
-
-                    if (!r.Contains(kvp)) r.Add(kvp);
-
-                }
-
+                seenMarks[slotId] = seenGen | seenBits;
             }
+            else
+            {
+                if ((seenBits & NTPerfCache.SeenAnyBit) != 0)
+                {
+                    continue;
+                }
 
-        } 
+                LimbType indicatorLimb;
+                if (c.HasXmlPrefab)
+                {
+                    indicatorLimb = c.IndicatorLimb;
+                }
+                else if (!NTPerfCache.TryResolveConstantIndicatorLimb(i, out indicatorLimb))
+                {
+                    continue;
+                }
+
+                seenMarks[slotId] = seenGen | seenBits | NTPerfCache.SeenAnyBit;
+                r.Add(new KeyValuePair<string, LimbType>(c.Id, indicatorLimb));
+            }
+        }
 
         return r;
-        
     }
 
     /// <summary>
@@ -326,7 +448,7 @@ public class NTHuman
         EventService.Call("Neurotrauma.HumanUpdate.UpdateAfflictions", this, AfflictionsList, deltaTime);
 
         // Contains the delayed update times for limbs
-        Dictionary<string,int> limbUpdateDelays = new Dictionary<string,int>();
+        Dictionary<string, int>? limbUpdateDelays = null;
 
         foreach (var kvp in AfflictionsList)
         {
@@ -382,7 +504,7 @@ public class NTHuman
             // Why did cookie forgor?
             float affDeltaTime = deltaTime;
 
-            if (!NTAfflictions.ConstantAfflicitonPrefabs.Contains(affID))
+            if (!NTPerfCache.IsConstantAffliction(affID))
             {
                 affDeltaTime = deltaTime
                     * NTHumanUpdate.GetUpdateInterval(aff.Priority)
@@ -391,15 +513,17 @@ public class NTHuman
 
             if (aff.DelayLimbUpdates && aff.LimbSpecific)
             {
-                if (!limbUpdateDelays.ContainsKey(affID))
+                limbUpdateDelays ??= new Dictionary<string, int>();
+                if (!limbUpdateDelays.TryGetValue(affID, out int currentDelay))
                 {
-                    limbUpdateDelays[affID] = 0;
+                    currentDelay = 0;
                 }
-                limbUpdateDelays[affID] += 2;
+                currentDelay += 2;
+                limbUpdateDelays[affID] = currentDelay;
                 HF.Wait(
                 () => {
                     aff.Update(this, affID, limb, affDeltaTime);
-                }, 2 + limbUpdateDelays[affID]);
+                }, 2 + currentDelay);
             }
             else
             {

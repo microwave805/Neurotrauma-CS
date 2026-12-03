@@ -81,6 +81,7 @@ public class NTAfflictions
 
             NTAfflictionsPrefabRegistry.Add(affliction.ID, affliction);
             NTAfflictionsPrefabModDefinerRegistry[affliction.ID] = this.ModID;
+            NTPerfCache.InvalidateAfflictionCache();
             return true;
         }
 
@@ -131,6 +132,7 @@ public class NTAfflictions
             NTOldAfflictionsPrefabRegistry[(NTAfflictionsPrefabModDefinerRegistry[Affliction.ID], Affliction.ID)] = NTAfflictionsPrefabRegistry[Affliction.ID];
             NTAfflictionsPrefabRegistry[Affliction.ID] = Affliction;
             NTAfflictionsPrefabModDefinerRegistry[Affliction.ID] = this.ModID;
+            NTPerfCache.InvalidateAfflictionCache();
             return true;
         }
 
@@ -156,6 +158,7 @@ public class NTAfflictions
 
             NTOldAfflictionsPrefabRegistry[(NTAfflictionsPrefabModDefinerRegistry[AfflictionID], AfflictionID)] = NTAfflictionsPrefabRegistry[AfflictionID];
             NTAfflictionsPrefabRegistry.Remove(AfflictionID);
+            NTPerfCache.InvalidateAfflictionCache();
             return true;
         }
 
@@ -174,11 +177,7 @@ public class NTAfflictions
         /// <returns>Returns the NTAfflictionPrefab associated with the given ID, or null if no NTAfflictionPrefab is associated.</returns>
         public NTAfflictionPrefab? Get(string AfflictionID)
         {
-            if (NTAfflictionsPrefabRegistry.ContainsKey(AfflictionID))
-            {
-                return NTAfflictionsPrefabRegistry[AfflictionID];
-            }
-            return null;
+            return NTAfflictionsPrefabRegistry.TryGetValue(AfflictionID, out NTAfflictionPrefab? prefab) ? prefab : null;
         }
 
         /// <summary>
@@ -299,6 +298,7 @@ public class NTAfflictions
                 if (!ConstantAfflicitonPrefabs.Contains(this.Affliction.ID))
                 {
                     ConstantAfflicitonPrefabs.Add(this.Affliction.ID);
+                    NTPerfCache.InvalidateAfflictionCache();
                 }
 
             } else
@@ -306,6 +306,7 @@ public class NTAfflictions
                 // In case we have an override.
                 if (ConstantAfflicitonPrefabs.Contains(this.Affliction.ID)) {
                     ConstantAfflicitonPrefabs.Remove(this.Affliction.ID);
+                    NTPerfCache.InvalidateAfflictionCache();
                 }
 
             }
@@ -484,6 +485,8 @@ public class NTAfflictions
         /// The ID of the affliction.
         /// </summary>
         public string ID { get; private set; } = "";
+
+        internal int SlotId = -1;
 
         /// <summary>
         /// The main update function of our affliction.

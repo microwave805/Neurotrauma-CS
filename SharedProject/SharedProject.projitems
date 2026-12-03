@@ -27,6 +27,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\UISurgery\ButtonData.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Unused\Analyzer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Common\HelperFunctions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Common\NTPerfCache.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Common\Compatibility.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\HarmonyPatches\ReviveCommand.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\HarmonyPatches\ForceIntoSurgerytable.cs" />
