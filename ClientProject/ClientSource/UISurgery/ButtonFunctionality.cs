@@ -6,21 +6,89 @@ namespace Neurotrauma.ClientSource
     {
         private static Harmony? Harmony;
 
+        private sealed class CachedButton
+        {
+            public readonly GUIButton Button;
+            private string? cachedRequiredItemStr;
+            private Identifier requiredItemId;
+            private string? cachedTooltipStr;
+            private RichString tooltipRich;
+            private string? cachedDisabledTooltipStr;
+            private RichString disabledTooltipRich;
+
+            public CachedButton(GUIButton button, ButtonData entry)
+            {
+                Button = button;
+                cachedRequiredItemStr = entry.RequiredItemIdentifier;
+                requiredItemId = NTPerfCache.GetIdentifier(entry.RequiredItemIdentifier);
+
+                string tooltipValue = entry.Tooltip?.Value ?? "";
+                cachedTooltipStr = tooltipValue;
+                tooltipRich = RichString.Rich(tooltipValue);
+
+                string disabledTooltipValue = entry.DisabledTooltip?.Value ?? "";
+                cachedDisabledTooltipStr = disabledTooltipValue;
+                disabledTooltipRich = RichString.Rich(disabledTooltipValue);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Identifier GetRequiredItemId(ButtonData entry)
+            {
+                string? current = entry.RequiredItemIdentifier;
+                if (!string.Equals(cachedRequiredItemStr, current, StringComparison.Ordinal))
+                {
+                    cachedRequiredItemStr = current;
+                    requiredItemId = NTPerfCache.GetIdentifier(current);
+                }
+
+                return requiredItemId;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public RichString GetTooltipRich(ButtonData entry)
+            {
+                string current = entry.Tooltip?.Value ?? "";
+                if (!ReferenceEquals(cachedTooltipStr, current))
+                {
+                    cachedTooltipStr = current;
+                    tooltipRich = RichString.Rich(current);
+                }
+
+                return tooltipRich;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public RichString GetDisabledTooltipRich(ButtonData entry)
+            {
+                string current = entry.DisabledTooltip?.Value ?? "";
+                if (!ReferenceEquals(cachedDisabledTooltipStr, current))
+                {
+                    cachedDisabledTooltipStr = current;
+                    disabledTooltipRich = RichString.Rich(current);
+                }
+
+                return disabledTooltipRich;
+            }
+        }
+
+        private static readonly RichString EmptyTooltip = RichString.Rich("");
+
         // Main UI
         private static GUIFrame? Frame;
         private static GUILayoutGroup? ButtonContainer;
         private static GUIDragHandle? DragHandle;
         private static readonly List<ButtonData> RegisteredButtons = new List<ButtonData>();
-        private static readonly Dictionary<string, GUIButton> Buttons = new Dictionary<string, GUIButton>();
+        private static readonly Dictionary<string, CachedButton> Buttons = new Dictionary<string, CachedButton>();
 
         // Context Menu (SubUI)
         private static GUIFrame? ContextMenu;
         private static GUILayoutGroup? ContextMenuContainer;
         private static ButtonData? ContextMenuOwner;
         private static GUIButton? ContextMenuAnchor;
-        private static readonly Dictionary<string, GUIButton> ContextMenuButtons = new Dictionary<string, GUIButton>();
+        private static readonly Dictionary<string, CachedButton> ContextMenuButtons = new Dictionary<string, CachedButton>();
 
-        private static readonly FieldInfo SelectedLimbIndexField = typeof(CharacterHealth).GetField("selectedLimbIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+        // Per-frame deduplication cache for inventory item presence checks
+        private static readonly Dictionary<Identifier, bool> FrameRequiredItemCache = new Dictionary<Identifier, bool>();
 
         // Cooldown stuff
         private const double UseCooldown = 0.5;
@@ -106,6 +174,7 @@ namespace Neurotrauma.ClientSource
                 return;
             }
 
+            FrameRequiredItemCache.Clear();
             ToggleButtonUsage();
             Frame.AddToGUIUpdateList();
 
@@ -236,7 +305,7 @@ namespace Neurotrauma.ClientSource
             Character User = Character.Controlled;
             Character Target = HealthData.Character;
 
-            int SelectedLimbIndex = (int)SelectedLimbIndexField.GetValue(HealthData);
+            int SelectedLimbIndex = HealthData.selectedLimbIndex;
 
             if (SelectedLimbIndex < 0)
             {
@@ -247,7 +316,7 @@ namespace Neurotrauma.ClientSource
 
             if (GameMain.NetworkMember == null)
             {
-                ApplyTreatmentLocally(User, Target, SelectedLimbIndex, Entry.ItemIdentifier.ToIdentifier());
+                ApplyTreatmentLocally(User, Target, SelectedLimbIndex, NTPerfCache.GetIdentifier(Entry.ItemIdentifier));
                 return;
             }
 
@@ -261,10 +330,24 @@ namespace Neurotrauma.ClientSource
             LuaCsSetup.Instance.Networking.Send(Msg);
         }
 
+        private static Limb? FindLimbByHealthIndex(Limb[] limbs, int selectedLimbIndex)
+        {
+            for (int i = 0; i < limbs.Length; i++)
+            {
+                Limb limb = limbs[i];
+                if (limb.HealthIndex == selectedLimbIndex)
+                {
+                    return limb;
+                }
+            }
+
+            return null;
+        }
+
         // If we press a button in MP, we send the information to the server. In SP, we can just run that shit
         private static void ApplyTreatmentLocally(Character User, Character Target, int SelectedLimbIndex, Identifier ItemIdentifier)
         {
-            Limb? TargetLimb = Target.AnimController.Limbs.FirstOrDefault(Limb => Limb.HealthIndex == SelectedLimbIndex);
+            Limb? TargetLimb = FindLimbByHealthIndex(Target.AnimController.Limbs, SelectedLimbIndex);
             if (TargetLimb == null)
             {
                 return;
@@ -276,7 +359,7 @@ namespace Neurotrauma.ClientSource
                 TargetLimb));
         }
 
-        private static void PopulateButtonGrid(GUIComponent Container, IReadOnlyList<ButtonData> Entries, Dictionary<string, GUIButton> TargetDict, int MaxPerRow, int ButtonSize, int OutlineSize, Action<ButtonData, GUIButton> OnClicked)
+        private static void PopulateButtonGrid(GUIComponent Container, IReadOnlyList<ButtonData> Entries, Dictionary<string, CachedButton> TargetDict, int MaxPerRow, int ButtonSize, int OutlineSize, Action<ButtonData, GUIButton> OnClicked)
         {
             int ContentWidth = Math.Min(Entries.Count, MaxPerRow) * OutlineSize;
             GUILayoutGroup Row = null!;
@@ -305,7 +388,7 @@ namespace Neurotrauma.ClientSource
                     CanBeFocused = true
                 };
 
-                TargetDict[Entry.Identifier] = Button;
+                TargetDict[Entry.Identifier] = new CachedButton(Button, Entry);
 
                 Button.OnClicked = (Button, Userdata) =>
                 {
@@ -336,27 +419,29 @@ namespace Neurotrauma.ClientSource
 
             LimbType? SelectedLimb = GetSelectedLimbType();
             bool OnCooldown = IsOnCooldown;
+            List<ButtonData> subButtons = ContextMenuOwner.SubButtons;
 
-            foreach (ButtonData SubEntry in ContextMenuOwner.SubButtons)
+            for (int i = 0; i < subButtons.Count; i++)
             {
-                if (!ContextMenuButtons.TryGetValue(SubEntry.Identifier, out GUIButton? Button))
+                ButtonData SubEntry = subButtons[i];
+                if (!ContextMenuButtons.TryGetValue(SubEntry.Identifier, out CachedButton? cached))
                 {
                     continue;
                 }
 
-                bool HasItem = HasRequiredItem(SubEntry.RequiredItemIdentifier.ToIdentifier());
+                bool HasItem = HasRequiredItem(cached.GetRequiredItemId(SubEntry));
                 bool LimbMatches = SubEntry.RequiredLimb == null || SelectedLimb == SubEntry.RequiredLimb;
                 bool CanUse = HasItem && LimbMatches;
 
+                GUIButton Button = cached.Button;
                 Button.Enabled = CanUse && !OnCooldown;
 
-                if (OnCooldown)
+                RichString desiredTooltip = OnCooldown
+                    ? EmptyTooltip
+                    : (CanUse ? cached.GetTooltipRich(SubEntry) : cached.GetDisabledTooltipRich(SubEntry));
+                if (!ReferenceEquals(Button.ToolTip, desiredTooltip))
                 {
-                    Button.ToolTip = RichString.Rich("");
-                }
-                else
-                {
-                    Button.ToolTip = CanUse ? RichString.Rich(SubEntry.Tooltip.Value) : RichString.Rich(SubEntry.DisabledTooltip.Value);
+                    Button.ToolTip = desiredTooltip;
                 }
             }
         }
@@ -364,7 +449,19 @@ namespace Neurotrauma.ClientSource
         // HF to see if the item we're looking for is present in a player inventory
         private static bool HasRequiredItem(Identifier RequiredItemIdentifier)
         {
-            return RequiredItemIdentifier == null || (Character.Controlled?.Inventory?.FindItemByIdentifier(RequiredItemIdentifier, recursive: true) != null);
+            if (RequiredItemIdentifier.IsEmpty)
+            {
+                return true;
+            }
+
+            if (FrameRequiredItemCache.TryGetValue(RequiredItemIdentifier, out bool cached))
+            {
+                return cached;
+            }
+
+            bool found = Character.Controlled?.Inventory?.FindItemByIdentifier(RequiredItemIdentifier, recursive: true) != null;
+            FrameRequiredItemCache[RequiredItemIdentifier] = found;
+            return found;
         }
 
         // HF to check if our buttons should be usable; for instance, you should only be able to use Surgery Tools if you have a Surgery Kit on you.
@@ -372,24 +469,25 @@ namespace Neurotrauma.ClientSource
         {
             bool OnCooldown = IsOnCooldown;
 
-            foreach (ButtonData Entry in RegisteredButtons)
+            for (int i = 0; i < RegisteredButtons.Count; i++)
             {
-                if (!Buttons.TryGetValue(Entry.Identifier, out GUIButton? Button))
+                ButtonData Entry = RegisteredButtons[i];
+                if (!Buttons.TryGetValue(Entry.Identifier, out CachedButton? cached))
                 {
                     continue;
                 }
 
-                bool HasItem = HasRequiredItem(Entry.RequiredItemIdentifier.ToIdentifier());
+                bool HasItem = HasRequiredItem(cached.GetRequiredItemId(Entry));
 
+                GUIButton Button = cached.Button;
                 Button.Enabled = HasItem && !OnCooldown;
 
-                if (OnCooldown)
+                RichString desiredTooltip = OnCooldown
+                    ? EmptyTooltip
+                    : (HasItem ? cached.GetTooltipRich(Entry) : cached.GetDisabledTooltipRich(Entry));
+                if (!ReferenceEquals(Button.ToolTip, desiredTooltip))
                 {
-                    Button.ToolTip = RichString.Rich("");
-                }
-                else
-                {
-                    Button.ToolTip = HasItem ? RichString.Rich(Entry.Tooltip.Value) : RichString.Rich(Entry.DisabledTooltip.Value);
+                    Button.ToolTip = desiredTooltip;
                 }
             }
         }
@@ -403,14 +501,14 @@ namespace Neurotrauma.ClientSource
                 return null;
             }
 
-            int SelectedLimbIndex = (int)SelectedLimbIndexField.GetValue(HealthData);
+            int SelectedLimbIndex = HealthData.selectedLimbIndex;
 
             if (SelectedLimbIndex < 0)
             {
                 return null;
             }
 
-            Limb? MatchingLimb = HealthData.Character.AnimController.Limbs.FirstOrDefault(Limb => Limb.HealthIndex == SelectedLimbIndex);
+            Limb? MatchingLimb = FindLimbByHealthIndex(HealthData.Character.AnimController.Limbs, SelectedLimbIndex);
 
             return MatchingLimb?.type;
         }

@@ -7,9 +7,24 @@ namespace Neurotrauma
     public static class NTFallDamage
     {
 
+        private static readonly Identifier DeepDivingId = NTPerfCache.GetIdentifier("deepdiving");
+        private static readonly Identifier DeepDivingLargeId = NTPerfCache.GetIdentifier("deepdivinglarge");
+        private static readonly Identifier ClothingId = NTPerfCache.GetIdentifier("clothing");
+        private static readonly Identifier SmallItemId = NTPerfCache.GetIdentifier("smallitem");
+        private static readonly Identifier BluntTraumaId = NTPerfCache.GetIdentifier("blunttrauma");
+        private static readonly Identifier ConcussionId = NTPerfCache.GetIdentifier("concussion");
+
         public static bool HasLungs(Character C)
         {
             return !HasAffliction(C, "lungremoved");
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasLungsFast(NTHuman? ntHuman, Character c)
+        {
+            return ntHuman != null
+                ? !ntHuman.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.LungRemoved, "lungremoved")
+                : !HasAffliction(c, "lungremoved");
         }
 
         public static double GetReduction(double strength, Item armor, string type = "blunttrauma")
@@ -17,8 +32,10 @@ namespace Neurotrauma
             Wearable wearable = armor.GetComponent<Wearable>();
             if (wearable == null) { return 0; }
 
-            foreach (DamageModifier modifier in wearable.DamageModifiers)
+            var modifiers = wearable.damageModifiers;
+            for (int i = 0; i < modifiers.Count; i++)
             {
+                DamageModifier modifier = modifiers[i];
                 if (modifier.AfflictionIdentifiers.Contains(type))
                 {
                     return strength - strength * modifier.DamageMultiplier;
@@ -32,11 +49,11 @@ namespace Neurotrauma
             if (Armor == null) { return 0; }
             double Reduction = 0;
 
-            if (Armor.HasTag("deepdivinglarge".ToIdentifier()) || Armor.HasTag("deepdiving".ToIdentifier()))
+            if (Armor.HasTag(DeepDivingLargeId) || Armor.HasTag(DeepDivingId))
             {
                 Reduction = GetReduction(Strength, Armor);
             }
-            else if (Armor.HasTag("clothing".ToIdentifier()) || Armor.HasTag("smallitem".ToIdentifier()))
+            else if (Armor.HasTag(ClothingId) || Armor.HasTag(SmallItemId))
             {
                 Reduction = GetReduction(Strength, Armor);
             }
@@ -49,11 +66,11 @@ namespace Neurotrauma
             if (Armor == null) { return 0; }
             double Reduction = 0;
 
-            if (Armor.HasTag("deepdivinglarge".ToIdentifier()) || Armor.HasTag("deepdiving".ToIdentifier()))
+            if (Armor.HasTag(DeepDivingLargeId) || Armor.HasTag(DeepDivingId))
             {
                 Reduction = GetReduction(Strength, Armor);
             }
-            else if (Armor.HasTag("clothing".ToIdentifier()) || Armor.HasTag("smallitem".ToIdentifier()))
+            else if (Armor.HasTag(ClothingId) || Armor.HasTag(SmallItemId))
             {
                 Reduction = GetReduction(Strength, Armor);
             }
@@ -66,7 +83,7 @@ namespace Neurotrauma
             if (Armor == null) { return 0; }
             double Reduction = 0;
 
-            if (Armor.HasTag("smallitem".ToIdentifier()))
+            if (Armor.HasTag(SmallItemId))
             {
                 Reduction = GetReduction(Strength, Armor);
             }
@@ -79,13 +96,13 @@ namespace Neurotrauma
             if (Armor == null) { return 0; }
             double Reduction = 0;
 
-            if (Armor.HasTag("deepdivinglarge".ToIdentifier()) || Armor.HasTag("deepdiving".ToIdentifier()))
+            if (Armor.HasTag(DeepDivingLargeId) || Armor.HasTag(DeepDivingId))
             {
-                Reduction = GetReduction(Strength, Armor, "concussion");
+                Reduction = GetReduction(Strength, Armor, ConcussionId.Value);
             }
-            else if (Armor.HasTag("clothing".ToIdentifier()) || Armor.HasTag("smallitem".ToIdentifier()))
+            else if (Armor.HasTag(ClothingId) || Armor.HasTag(SmallItemId))
             {
-                Reduction = GetReduction(Strength, Armor, "concussion");
+                Reduction = GetReduction(Strength, Armor, ConcussionId.Value);
             }
 
             return Reduction;
@@ -93,7 +110,7 @@ namespace Neurotrauma
 
         public static void OnChangeFallDamage(float impactDamage, Character character, Vector2 impactPos, Vector2 velocity)
         {
-            if (!NTConfig.Get("NT_Calculations", true)) return;
+            if (!NTConfig.Hot.Calculations) return;
 
             if (!character.IsHuman) return;
 
@@ -101,70 +118,107 @@ namespace Neurotrauma
 
             if (character.SelectedBy != null) return;
 
-            if (HasAffliction(character, "cpr_fracturebuff") || HasAffliction(character, "stopcreatureabuse")) return;
+            NTHuman? ntHuman = NTHuman.TryGetActiveCycle(character, out NTHuman? activeHuman)
+                ? activeHuman
+                : NTHuman.getNTHumanFromCharacter(character);
 
-            if (!HasAffliction(character, "luabotomy")) SetAffliction(character, "luabotomy", 1, character, 0);
-
-            double VelocityMagnitude = Magnitude(velocity);
-            VelocityMagnitude = Math.Pow(VelocityMagnitude, 1.3);
-
-            // apply fall damage to all limbs based on fall direction
-            Vector2 MainLimbPos = character.AnimController.MainLimb.WorldPosition;
-
-            Dictionary<LimbType, double> LimbDotResults = new();
-            double MinDotRes = 1000;
-
-            foreach (Limb Limb in character.AnimController.Limbs)
+            ntHuman?.BeginUpdateCycle(forDamage: true);
+            try
             {
-                foreach (LimbType Type in LimbsToCheck)
+                if (ntHuman != null)
                 {
-                    if (Limb.type != Type) continue;
-                    // Fetch the direction of each limb relative to the torso.
-                    Vector2 LimbPosition = Limb.WorldPosition;
-                    Vector2 PosDif = LimbPosition - MainLimbPos;
-                    PosDif.X /= 100;
-                    PosDif.Y /= 100;
-                    double PosDifMagnitude = Magnitude(PosDif);
-                    if (PosDifMagnitude > 1) PosDif.Normalize();
+                    if (ntHuman.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.CprFractureBuff, "cpr_fracturebuff")
+                        || ntHuman.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.StopCreatureAbuse, "stopcreatureabuse"))
+                    {
+                        return;
+                    }
 
-                    Vector2 NormalizedVelocity = new(velocity.X, velocity.Y);
-                    NormalizedVelocity.Normalize();
+                    if (!ntHuman.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Luabotomy, "luabotomy"))
+                    {
+                        ntHuman.SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Luabotomy, "luabotomy", 1, character);
+                    }
+                }
+                else
+                {
+                    if (HasAffliction(character, "cpr_fracturebuff") || HasAffliction(character, "stopcreatureabuse")) return;
 
-                    // Compare those directions to the direction we're moving.
-                    // This will later be used to hurt the limbs facing impact more than the others
-                    double LimbDot = Vector2.Dot(PosDif, NormalizedVelocity);
-                    LimbDotResults[Type] = LimbDot;
-                    if (MinDotRes > LimbDot) MinDotRes = LimbDot;
-                    break;
+                    if (!HasAffliction(character, "luabotomy")) SetAffliction(character, "luabotomy", 1, character, 0);
+                }
+
+                double VelocityMagnitude = Magnitude(velocity);
+                VelocityMagnitude = Math.Pow(VelocityMagnitude, 1.3);
+
+                // apply fall damage to all limbs based on fall direction
+                Vector2 MainLimbPos = character.AnimController.MainLimb.WorldPosition;
+
+                Dictionary<LimbType, double> LimbDotResults = new();
+                double MinDotRes = 1000;
+
+                Vector2 NormalizedVelocity = new(velocity.X, velocity.Y);
+                NormalizedVelocity.Normalize();
+
+                Limb[] limbs = character.AnimController.Limbs;
+                int limbsToCheckCount = LimbsToCheck.Count;
+                for (int i = 0; i < limbs.Length; i++)
+                {
+                    Limb Limb = limbs[i];
+                    for (int j = 0; j < limbsToCheckCount; j++)
+                    {
+                        LimbType Type = LimbsToCheck[j];
+                        if (Limb.type != Type) continue;
+                        // Fetch the direction of each limb relative to the torso.
+                        Vector2 LimbPosition = Limb.WorldPosition;
+                        Vector2 PosDif = LimbPosition - MainLimbPos;
+                        PosDif.X /= 100;
+                        PosDif.Y /= 100;
+                        double PosDifMagnitude = Magnitude(PosDif);
+                        if (PosDifMagnitude > 1) PosDif.Normalize();
+
+                        // Compare those directions to the direction we're moving.
+                        // This will later be used to hurt the limbs facing impact more than the others
+                        double LimbDot = Vector2.Dot(PosDif, NormalizedVelocity);
+                        LimbDotResults[Type] = LimbDot;
+                        if (MinDotRes > LimbDot) MinDotRes = LimbDot;
+                        break;
+                    }
+                }
+
+                // shift all weights out of the negatives
+                // increase the weight of all limbs if speed is high
+                // the effect of this is that, at higher speeds, all limbs take damage instead of mainly the ones facing the impact site
+                double speedBoost = Math.Max(0, (VelocityMagnitude - 30) / 10);
+                foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
+                {
+                    LimbType Type = Pair.Key;
+                    double DotResult = Pair.Value;
+                    LimbDotResults[Type] = DotResult - MinDotRes + speedBoost;
+                }
+
+                double WeightSum = 0;
+                foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
+                {
+                    WeightSum += Pair.Value;
+                }
+
+                double baseVelPow = Math.Pow(Math.Max(0, VelocityMagnitude - 10), 1.5);
+                float fallDamageConfig = NTConfig.Hot.FallDamage;
+                float fallDamageCeilingConfig = NTConfig.Hot.FallDamageCeiling;
+
+                foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
+                {
+                    double RelativeWeight = Pair.Value / WeightSum;
+
+                    // lets limit the numbers to the max value of blunttrauma so that resistances make sense
+                    double DamageInflictedToThisLimb = Math.Min(
+                        RelativeWeight * baseVelPow * fallDamageConfig * .5,
+                        fallDamageCeilingConfig * 60);
+
+                    CauseFallDamage(character, Pair.Key, DamageInflictedToThisLimb);
                 }
             }
-
-            // shift all weights out of the negatives
-            // increase the weight of all limbs if speed is high
-            // the effect of this is that, at higher speeds, all limbs take damage instead of mainly the ones facing the impact site
-            foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
+            finally
             {
-                LimbType Type = Pair.Key;
-                double DotResult = Pair.Value;
-                LimbDotResults[Type] = DotResult - MinDotRes + Math.Max(0, (VelocityMagnitude - 30) / 10);
-            }
-
-            double WeightSum = 0;
-            foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
-            {
-                WeightSum += Pair.Value;
-            }
-
-            foreach (KeyValuePair<LimbType, double> Pair in LimbDotResults)
-            {
-                double RelativeWeight = Pair.Value / WeightSum;
-
-                // lets limit the numbers to the max value of blunttrauma so that resistances make sense
-                double DamageInflictedToThisLimb = Math.Min(
-                    RelativeWeight * Math.Pow(Math.Max(0, VelocityMagnitude - 10), 1.5) * NTConfig.Get("NT_falldamage", 1f) * .5,
-                    NTConfig.Get("NT_falldamageCeiling", 1f) * 60);
-
-                CauseFallDamage(character, Pair.Key, DamageInflictedToThisLimb);
+                ntHuman?.EndUpdateCycle();
             }
         }
 
@@ -193,21 +247,32 @@ namespace Neurotrauma
             }
 
             // additionally calculate the affliction reduced damage
-            AfflictionPrefab prefab = AfflictionPrefab.Prefabs["blunttrauma"];
-            double resistance = character.CharacterHealth.GetResistance(prefab, limbtype);
+            AfflictionPrefab prefab = NTPerfCache.GetAfflictionPrefab("blunttrauma") ?? AfflictionPrefab.Prefabs[BluntTraumaId];
+            NTHuman? activeHuman;
+            bool inCycle = NTHuman.TryGetActiveCycle(character, out activeHuman);
+            double resistance = inCycle
+                ? activeHuman!.GetResistanceInCycle(character.CharacterHealth, prefab, limbtype)
+                : NTPerfCache.GetResistanceFast(character.CharacterHealth, prefab, limbtype);
             if (resistance >= 1) return;
             strength *= (1 - resistance);
             strength = HF.NormalizeDouble(strength);
-            AddAfflictionLimb(character, "blunttrauma", limbtype, (float)strength, character);
+            if (inCycle)
+            {
+                activeHuman!.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.BluntTrauma, "blunttrauma", limbtype, (float)strength, character);
+            }
+            else
+            {
+                AddAfflictionLimb(character, "blunttrauma", limbtype, (float)strength, character);
+            }
 
             // return earlier if the strength value is not high enough for damage checks
             if (strength < 1) return;
 
             bool FractureImmune = false;
 
-            double InjuryChanceMultiplier = NTConfig.Get("NT_falldamageSeriousInjuryChance", 1);
+            double InjuryChanceMultiplier = NTConfig.Hot.FallDamageSeriousInjuryChanceInt;
 
-            NTHuman? NTCharacter = NTHuman.getNTHumanFromCharacter(character);
+            NTHuman? NTCharacter = inCycle ? activeHuman : NTHuman.getNTHumanFromCharacter(character);
 
             // torso
             if ((!FractureImmune) && strength >= 1 && limbtype == LimbType.Torso)
@@ -217,14 +282,21 @@ namespace Neurotrauma
                         (strength - 15)
                             / 100
                             * GetMultiplier(NTCharacter, "anyfracturechance")
-                            * NTConfig.Get("NT_fractureChance", 1)
+                            * NTConfig.Hot.FractureChanceInt
                             * InjuryChanceMultiplier
                         )))
                 {
                     BreakLimb(character, limbtype);
-                    if (HasLungs(character) && strength >= 5 && Chance((float)(strength / 70 * GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1))))
+                    if (HasLungsFast(NTCharacter, character) && strength >= 5 && Chance((float)(strength / 70 * GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChanceInt)))
                     {
-                        AddAffliction(character, "pneumothorax", 5, character);
+                        if (inCycle)
+                        {
+                            activeHuman!.AddGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5, character);
+                        }
+                        else
+                        {
+                            AddAffliction(character, "pneumothorax", 5, character);
+                        }
                     }
                 }
 
@@ -236,22 +308,26 @@ namespace Neurotrauma
 
                 if (strength >= 15 && Chance((float)Math.Min(strength / 100, .7)))
                 {
-                    AddAfflictionResisted(
-                        character,
-                        "concussion",
-                        (float)Math.Max(
-                            10
-                                - GetCalculatedConcussionReduction(Armor1, 10, limbtype)
-                                - GetCalculatedConcussionReduction(Armor2, 10, limbtype),
-                            0),
-                        character);
+                    float concussionAmount = (float)Math.Max(
+                        10
+                            - GetCalculatedConcussionReduction(Armor1, 10, limbtype)
+                            - GetCalculatedConcussionReduction(Armor2, 10, limbtype),
+                        0);
+                    if (inCycle)
+                    {
+                        activeHuman!.AddGlobalAfflictionResistedFast(NTPerfCache.WellKnownSlots.Concussion, "concussion", concussionAmount, character);
+                    }
+                    else
+                    {
+                        AddAfflictionResisted(character, "concussion", concussionAmount, character);
+                    }
                 }
 
                 if (strength >= 15
                     && Chance((float)(
                         Math.Min((strength - 15) / 100, .7)
                             * GetMultiplier(NTCharacter, "anyfracturechance")
-                            * NTConfig.Get("NT_fractureChance", 1)
+                            * NTConfig.Hot.FractureChanceInt
                             * InjuryChanceMultiplier)))
                 {
                     BreakLimb(character, limbtype);
@@ -260,14 +336,29 @@ namespace Neurotrauma
                     && Chance((float)(
                         Math.Min((strength - 15) / 100, .7)
                             * GetMultiplier(NTCharacter, "anyfracturechance")
-                            * NTConfig.Get("NT_fractureChance", 1)
+                            * NTConfig.Hot.FractureChanceInt
                             * InjuryChanceMultiplier)))
                 {
-                    AddAffliction(character, "fracturedneck", 5, character);
+                    if (inCycle)
+                    {
+                        activeHuman!.AddGlobalAfflictionFast(NTPerfCache.WellKnownSlots.FracturedNeck, "fracturedneck", 5, character);
+                    }
+                    else
+                    {
+                        AddAffliction(character, "fracturedneck", 5, character);
+                    }
                 }
                 if (strength >= 5 && Chance(.7f))
                 {
-                    AddAffliction(character, "neurotrauma", (float)(strength * Rand.Range(0.1, 0.4)), character);
+                    float neuroAmount = (float)(strength * Rand.Range(0.1, 0.4));
+                    if (inCycle)
+                    {
+                        activeHuman!.AddGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Neurotrauma, "neurotrauma", neuroAmount, character);
+                    }
+                    else
+                    {
+                        AddAffliction(character, "neurotrauma", neuroAmount, character);
+                    }
                 }
             }
 
@@ -278,7 +369,7 @@ namespace Neurotrauma
                         (strength - 15)
                             / 100
                             * NTC.GetMultiplier(NTCharacter, "anyfracturechance")
-                            * NTConfig.Get("NT_fractureChance", 1)
+                            * NTConfig.Hot.FractureChanceInt
                             * InjuryChanceMultiplier)))
                 {
                     BreakLimb(character, limbtype);
@@ -292,7 +383,7 @@ namespace Neurotrauma
                 if (!LimbIsAmputated(character, limbtype) && Chance((float)(
                 Math.Clamp((strength - 5) / 120, 0, 0.5)
                     * NTC.GetMultiplier(NTCharacter, "dislocationchance")
-                    * NTConfig.Get("NT_dislocationChance", 1f)
+                    * NTConfig.Hot.DislocationChance
                     * InjuryChanceMultiplier)))
                 {
                     DislocateLimb(character, limbtype);

@@ -11,9 +11,70 @@ public static class OnDamaged
 
     public static readonly List<Action<CharacterHealth, AttackResult, Limb>> OnDamagedHooks = new();
 
-    private static bool HasLungs(Character C) => !(HF.HasAffliction(C, "lungremoved"));
+    private static readonly Identifier DeepDivingId = NTPerfCache.GetIdentifier("deepdiving");
+    private static readonly Identifier DeepDivingLargeId = NTPerfCache.GetIdentifier("deepdivinglarge");
+    private static readonly Identifier SmallItemId = NTPerfCache.GetIdentifier("smallitem");
 
-    private static bool HasHeart(Character C) => !(HF.HasAffliction(C, "heartremoved"));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static NTHuman? ResolveNTHuman(Character character)
+    {
+        return NTHuman.TryGetActiveCycle(character, out NTHuman? activeHuman)
+            ? activeHuman
+            : NTHuman.getNTHumanFromCharacter(character);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasGlobal(NTHuman? ntHuman, Character c, int slot, string id)
+    {
+        return ntHuman != null
+            ? ntHuman.HasGlobalAfflictionFast(slot, id)
+            : HF.HasAffliction(c, id);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddGlobal(NTHuman? ntHuman, Character c, int slot, string id, float delta)
+    {
+        if (ntHuman != null)
+        {
+            ntHuman.AddGlobalAfflictionFast(slot, id, delta);
+        }
+        else
+        {
+            HF.AddAffliction(c, id, delta);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddLimb(NTHuman? ntHuman, Character c, int slot, string id, LimbType limb, float delta)
+    {
+        if (ntHuman != null)
+        {
+            ntHuman.AddLimbAfflictionFast(slot, id, limb, delta);
+        }
+        else
+        {
+            HF.AddAfflictionLimb(c, id, limb, delta);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddResisted(NTHuman? ntHuman, Character c, int slot, string id, float strength)
+    {
+        if (ntHuman != null)
+        {
+            ntHuman.AddGlobalAfflictionResistedFast(slot, id, strength);
+        }
+        else
+        {
+            HF.AddAfflictionResisted(c, id, strength);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasLungs(NTHuman? ntHuman, Character c) => !HasGlobal(ntHuman, c, NTPerfCache.WellKnownSlots.LungRemoved, "lungremoved");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasHeart(NTHuman? ntHuman, Character c) => !HasGlobal(ntHuman, c, NTPerfCache.WellKnownSlots.HeartRemoved, "heartremoved");
 
     /// <summary>
     /// Reduces Concussion amount based on worn armor.
@@ -28,9 +89,9 @@ public static class OnDamaged
             return 0f;
         }
 
-        if (!Armor.HasTag("deepdiving".ToIdentifier()) &&
-            !Armor.HasTag("deepdivinglarge".ToIdentifier()) &&
-            !Armor.HasTag("smallitem".ToIdentifier()))
+        if (!Armor.HasTag(DeepDivingId) &&
+            !Armor.HasTag(DeepDivingLargeId) &&
+            !Armor.HasTag(SmallItemId))
         {
             return 0f;
         }
@@ -41,8 +102,10 @@ public static class OnDamaged
             return 0f;
         }
 
-        foreach (var modifier in wearable.DamageModifiers)
+        var modifiers = wearable.damageModifiers;
+        for (int i = 0; i < modifiers.Count; i++)
         {
+            DamageModifier modifier = modifiers[i];
             if (modifier.AfflictionIdentifiers.Contains("concussion"))
             {
                 return Strength - (Strength * modifier.DamageMultiplier);
@@ -73,21 +136,33 @@ public static class OnDamaged
             afflictions == null ||
             hitLimb == null || hitLimb.IsSevered ||
             attacker == null ||
-            !(NTConfig.Get("NT_Calculations", true)))
+            !NTConfig.Hot.Calculations)
         {
             return;
         }
 
         // Pull the Evil Falldamage abusing creatures from config.
-        var CreatureCategory = NTConfig.Get("NT_creatureNoFallDamage", Enumerable.Empty<string>());
-
-        // If one of these critters caused the attack, counteract the additional damage.
-        foreach (string Species in CreatureCategory)
+        IEnumerable<string>? creatureCategory = NTConfig.Hot.CreatureNoFallDamage;
+        if (creatureCategory is List<string> creatureList)
         {
-            if (attacker.SpeciesName == Species)
+            for (int i = 0; i < creatureList.Count; i++)
             {
-                HF.AddAffliction(__instance, "stopcreatureabuse", 2f);
-                break;
+                if (attacker.SpeciesName == creatureList[i])
+                {
+                    HF.AddAffliction(__instance, "stopcreatureabuse", 2f);
+                    break;
+                }
+            }
+        }
+        else if (creatureCategory != null)
+        {
+            foreach (string species in creatureCategory)
+            {
+                if (attacker.SpeciesName == species)
+                {
+                    HF.AddAffliction(__instance, "stopcreatureabuse", 2f);
+                    break;
+                }
             }
         }
     }
@@ -101,48 +176,85 @@ public static class OnDamaged
     {
         // Confirm the attack data is valid.
         if (__instance == null || __instance.Character == null || __instance.Character.IsDead || !(__instance.Character.IsHuman) ||
-            attackResult.Afflictions == null || !(attackResult.Afflictions.Any()) ||
+            attackResult.Afflictions == null || attackResult.Afflictions.Count == 0 ||
             hitLimb == null || hitLimb.IsSevered ||
-            !NTConfig.Get("NT_Calculations", true))
+            !NTConfig.Hot.Calculations)
         {
             return;
         }
 
-        // Check for Luabotomy.
-        if (!HF.HasAffliction(__instance.Character, "luabotomy"))
+        Character character = __instance.Character;
+        NTHuman? ntHuman = ResolveNTHuman(character);
+
+        ntHuman?.BeginUpdateCycle(forDamage: true);
+        try
         {
-            HF.SetAffliction(__instance.Character, "luabotomy", 1f);
-        }
-
-        List<Affliction> Afflictions = attackResult.Afflictions;
-
-        // NT Compatibility Modifying OnDamaged Hooks
-        foreach (var hook in OnDamaged.ModifyingOnDamagedHooks)
-        {
-            Afflictions = hook(__instance, Afflictions, hitLimb);
-        }
-
-        // Run the method corresponding to the identifier (if it exists)
-        foreach (Affliction affliction in Afflictions)
-        {
-            string Identifier = affliction.Prefab.Identifier.Value;
-
-            if (OnDamaged.OnDamagedMethods.TryGetValue(Identifier, out var method))
+            // Check for Luabotomy.
+            if (ntHuman != null)
             {
-                float Resistance = HF.GetResistance(__instance.Character, Identifier, hitLimb.type);
-                float Strength = ((float)HF.NormalizeDouble((double)affliction.Strength * (1f - Resistance)));
-                method(__instance.Character, Strength, hitLimb.type);
+                if (!ntHuman.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Luabotomy, "luabotomy"))
+                {
+                    ntHuman.SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Luabotomy, "luabotomy", 1f);
+                }
+            }
+            else if (!HF.HasAffliction(character, "luabotomy"))
+            {
+                HF.SetAffliction(character, "luabotomy", 1f);
+            }
+
+            List<Affliction> Afflictions = attackResult.Afflictions;
+
+            // NT Compatibility Modifying OnDamaged Hooks
+            int modHookCount = OnDamaged.ModifyingOnDamagedHooks.Count;
+            if (modHookCount > 0)
+            {
+                for (int i = 0; i < modHookCount; i++)
+                {
+                    Afflictions = OnDamaged.ModifyingOnDamagedHooks[i](__instance, Afflictions, hitLimb);
+                }
+                ntHuman?.RefreshCycleStateAfterExternalCall(forDamage: true);
+            }
+
+            // Run the method corresponding to the identifier (if it exists)
+            int affCount = Afflictions.Count;
+            LimbType hitLimbType = hitLimb.type;
+            for (int i = 0; i < affCount; i++)
+            {
+                Affliction affliction = Afflictions[i];
+                AfflictionPrefab prefab = affliction.Prefab;
+                string Identifier = prefab.Identifier.Value;
+
+                if (OnDamaged.OnDamagedMethods.TryGetValue(Identifier, out var method))
+                {
+                    float Resistance = ntHuman != null
+                        ? ntHuman.GetResistanceInCycle(__instance, prefab, hitLimbType)
+                        : NTPerfCache.GetResistanceFast(__instance, prefab, hitLimbType);
+                    float Strength = ((float)HF.NormalizeDouble((double)affliction.Strength * (1f - Resistance)));
+                    method(character, Strength, hitLimbType);
+                }
+            }
+        }
+        finally
+        {
+            ntHuman?.EndUpdateCycle();
+        }
+
+        int ntcHookCount = NTC.OnDamagedHooks.Count;
+        if (ntcHookCount > 0)
+        {
+            for (int i = 0; i < ntcHookCount; i++)
+            {
+                NTC.OnDamagedHooks[i](__instance, attackResult, hitLimb);
             }
         }
 
-        foreach (var hook in NTC.OnDamagedHooks)
+        int onDamagedHookCount = OnDamaged.OnDamagedHooks.Count;
+        if (onDamagedHookCount > 0)
         {
-            hook(__instance, attackResult, hitLimb);
-        }
-
-        foreach (var hook in OnDamaged.OnDamagedHooks)
-        {
-            hook(__instance, attackResult, hitLimb);
+            for (int i = 0; i < onDamagedHookCount; i++)
+            {
+                OnDamaged.OnDamagedHooks[i](__instance, attackResult, hitLimb);
+            }
         }
     }
 
@@ -160,18 +272,18 @@ public static class OnDamaged
     public static void GunshotWound(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         bool CauseFullForeignBody = false;
 
         // Deal with Multipliers
-        NTHuman? NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        NTHuman? NTCharacter = ResolveNTHuman(Character);
 
-        float FractureChance = (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f);
-        float PneumothoraxChance = (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f);
-        float TamponadeChance = (float)NTC.GetMultiplier(NTCharacter, "tamponadechance") * NTConfig.Get("NT_tamponadeChance", 1f);
-        float AmputationChance = (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f);
-        float ForeignBodyMultiplier = (float)NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier");
+        float FractureChance = NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance;
+        float PneumothoraxChance = NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance;
+        float TamponadeChance = NTC.GetMultiplier(NTCharacter, "tamponadechance") * NTConfig.Hot.TamponadeChance;
+        float AmputationChance = NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance;
+        float ForeignBodyMultiplier = NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier");
 
         // Torso-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Torso)
@@ -186,42 +298,42 @@ public static class OnDamaged
             }
 
             // Lung Injuries
-            if (HasLungs(Character) && HF.Chance(0.3f * PneumothoraxChance))
+            if (HasLungs(NTCharacter, Character) && HF.Chance(0.3f * PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
-                HF.AddAffliction(Character, "lungdamage", Strength);
-                HF.AddAffliction(Character, "organdamage", Strength / 4);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LungDamage, "lungdamage", Strength);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.OrganDamage, "organdamage", Strength / 4);
                 hitOrgan = true;
             }
 
             // Heart Injuries
-            if (HasHeart(Character) && !hitOrgan && Strength >= 5 && HF.Chance(Strength / 50f * TamponadeChance))
+            if (HasHeart(NTCharacter, Character) && !hitOrgan && Strength >= 5 && HF.Chance(Strength / 50f * TamponadeChance))
             {
-                HF.AddAffliction(Character, "tamponade", 5);
-                HF.AddAffliction(Character, "heartdamage", Strength);
-                HF.AddAffliction(Character, "organdamage", Strength / 4);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Tamponade, "tamponade", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.HeartDamage, "heartdamage", Strength);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.OrganDamage, "organdamage", Strength / 4);
                 hitOrgan = true;
             }
 
             // Internal Bleeding
             if (Strength >= 5)
             {
-                HF.AddAffliction(Character, "internalbleeding", Strength * HF.RandomRange(0.3f, 0.6f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.InternalBleeding, "internalbleeding", Strength * HF.RandomRange(0.3f, 0.6f));
             }
 
             // Liver + Kidney Injuries
             if (!hitOrgan && Strength >= 2 && HF.Chance(0.5f))
             {
-                HF.AddAfflictionLimb(Character, "organdamage", LimbType, Strength / 4);
-                HF.AddAffliction(Character, "infectedcavity", 5);
+                AddLimb(NTCharacter, Character, NTPerfCache.WellKnownSlots.OrganDamage, "organdamage", LimbType, Strength / 4);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.InfectedCavity, "infectedcavity", 5);
 
                 if (HF.Chance(0.5f))
                 {
-                    HF.AddAffliction(Character, "liverdamage", Strength);
+                    AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LiverDamage, "liverdamage", Strength);
                 }
                 else
                 {
-                    HF.AddAffliction(Character, "kidneydamage", Strength);
+                    AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.KidneyDamage, "kidneydamage", Strength);
                 }
             }
         }
@@ -237,7 +349,7 @@ public static class OnDamaged
 
             if (Strength >= 5 && HF.Chance(0.7f))
             {
-                HF.AddAffliction(Character, "neurotrauma", Strength * HF.RandomRange(0.1f, 0.4f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Neurotrauma, "neurotrauma", Strength * HF.RandomRange(0.1f, 0.4f));
             }
         }
 
@@ -263,11 +375,11 @@ public static class OnDamaged
         // Foreign Bodies
         if (CauseFullForeignBody)
         {
-            HF.AddAfflictionLimb(Character, "foreignbody", LimbType, Math.Clamp(Strength, 0, 30) * ForeignBodyMultiplier);
+            AddLimb(NTCharacter, Character, NTPerfCache.WellKnownSlots.ForeignBody, "foreignbody", LimbType, Math.Clamp(Strength, 0, 30) * ForeignBodyMultiplier);
         }
         else if (HF.Chance(0.75f))
         {
-            HF.AddAfflictionLimb(Character, "foreignbody", LimbType, Math.Clamp(Strength / 4f, 0, 20) * ForeignBodyMultiplier);
+            AddLimb(NTCharacter, Character, NTPerfCache.WellKnownSlots.ForeignBody, "foreignbody", LimbType, Math.Clamp(Strength / 4f, 0, 20) * ForeignBodyMultiplier);
         }
 
         FallOffChair(NTCharacter, Character, Strength);
@@ -277,36 +389,36 @@ public static class OnDamaged
     public static void ExplosionDamage(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         // Deal with Multipliers
-        NTHuman ?NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        NTHuman? NTCharacter = ResolveNTHuman(Character);
 
         // Possible Foreign Bodies
         if (HF.Chance(0.75f))
         {
-            HF.AddAfflictionLimb(Character, "foreignbody", LimbType, Strength / 2f * (float)(NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier")));
+            AddLimb(NTCharacter, Character, NTPerfCache.WellKnownSlots.ForeignBody, "foreignbody", LimbType, Strength / 2f * NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier"));
         }
 
         // Torso-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Torso)
         {
             // Fractures
-            if (Strength >= 10 && HF.Chance(Strength / 50f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 10 && HF.Chance(Strength / 50f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Pneumothorax
-            if (HasLungs(Character) && Strength >= 5 && HF.Chance(Strength / 50f * (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f)))
+            if (HasLungs(NTCharacter, Character) && Strength >= 5 && HF.Chance(Strength / 50f * NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
             }
 
             // Internal Bleeding
             if (Strength >= 5)
             {
-                HF.AddAffliction(Character, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.InternalBleeding, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
             }
         }
 
@@ -321,19 +433,19 @@ public static class OnDamaged
 
                 float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
 
-                HF.AddAfflictionResisted(Character, "concussion", Reduction);
+                AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
 
             // Fractured Skull
-            if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Neck Fracture
-            if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
-                HF.AddAffliction(Character, "fracturedneck", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.FracturedNeck, "fracturedneck", 5);
             }
 
             // Remove the head
@@ -352,19 +464,19 @@ public static class OnDamaged
             // Traumatic Amputations
             if (HF.LimbIsBroken(Character, LimbType, false) 
                 && !HF.LimbIsAmputated(Character, LimbType) 
-                && HF.Chance(Strength / 60f * (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f)))
+                && HF.Chance(Strength / 60f * NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance))
             {
                 HF.AmputateLimbAndGenerateItem(null, LimbType, Character, true);
             }
 
             // Fractures
-            if (HF.Chance(Strength / 60f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance(Strength / 60f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Dislocations
-            if (HF.Chance(0.35f * (float)NTC.GetMultiplier(NTCharacter, "dislocationchance") * NTConfig.Get("NT_dislocationChance", 1f)) && !HF.LimbIsAmputated(Character, LimbType))
+            if (HF.Chance(0.35f * NTC.GetMultiplier(NTCharacter, "dislocationchance") * NTConfig.Hot.DislocationChance) && !HF.LimbIsAmputated(Character, LimbType))
             {
                 HF.DislocateLimb(Character, LimbType);
             }
@@ -377,30 +489,30 @@ public static class OnDamaged
     public static void BiteWounds(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         // Deal with Multipliers
-        var NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        var NTCharacter = ResolveNTHuman(Character);
 
         // Torso-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Torso)
         {
             // Rib fractures
-            if (Strength >= 10 && HF.Chance((Strength - 10f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 10 && HF.Chance((Strength - 10f) / 50f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Pneumothorax
-            if (HasLungs(Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f)))
+            if (HasLungs(NTCharacter, Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
             }
 
             // Internal Bleeding
             if (Strength >= 5)
             {
-                HF.AddAffliction(Character, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.InternalBleeding, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
             }
         }
 
@@ -415,11 +527,11 @@ public static class OnDamaged
 
                 float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
 
-                HF.AddAfflictionResisted(Character, "concussion", Reduction);
+                AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
 
             // Fractured Skull
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
@@ -431,13 +543,13 @@ public static class OnDamaged
             // Traumatic Amputation
             if (HF.LimbIsBroken(Character, LimbType, false) 
                 && !(HF.LimbIsAmputated(Character, LimbType)) 
-                && HF.Chance((Strength - 5f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f)))
+                && HF.Chance((Strength - 5f) / 60f * NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance))
             {
                 HF.AmputateLimbAndGenerateItem(Character.LastAttacker, LimbType, Character, true);
             }
 
             // Fractures
-            if (HF.Chance((Strength - 5f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance((Strength - 5f) / 60f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
@@ -448,43 +560,43 @@ public static class OnDamaged
     public static void Lacerations(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         // Deal with Multipliers
-        var NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        var NTCharacter = ResolveNTHuman(Character);
 
         // Torso-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Torso)
         {
             // Rib fractures
-            if (Strength >= 10 && HF.Chance((Strength - 10f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 10 && HF.Chance((Strength - 10f) / 50f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Pneumothorax
-            if (HasLungs(Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f)))
+            if (HasLungs(NTCharacter, Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
             }
 
             // Tamponade
-            if (HasHeart(Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "tamponadechance") * NTConfig.Get("NT_tamponadeChance", 1f)))
+            if (HasHeart(NTCharacter, Character) && Strength >= 5 && HF.Chance((Strength - 5f) / 50f * NTC.GetMultiplier(NTCharacter, "tamponadechance") * NTConfig.Hot.TamponadeChance))
             {
-                HF.AddAffliction(Character, "tamponade", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Tamponade, "tamponade", 5);
             }
 
             // Internal bleeding
             if (Strength >= 5)
             {
-                HF.AddAffliction(Character, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.InternalBleeding, "internalbleeding", Strength * HF.RandomRange(0.2f, 0.5f));
             }
         }
 
         // Head-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Head)
         {
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 15f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 15f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
@@ -496,13 +608,13 @@ public static class OnDamaged
             // Traumatic amputation
             if (HF.LimbIsBroken(Character, LimbType, false)
                 && !HF.LimbIsAmputated(Character, LimbType)
-                && HF.Chance(Strength / 60f * (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f)))
+                && HF.Chance(Strength / 60f * NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance))
             {
                 HF.AmputateLimbAndGenerateItem(null, LimbType, Character, true);
             }
 
             // Fractures
-            if (HF.Chance((Strength - 5f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance((Strength - 5f) / 60f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
@@ -513,34 +625,34 @@ public static class OnDamaged
     public static void BluntTrauma(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         // Deal with Multipliers
-        NTHuman? NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        NTHuman? NTCharacter = ResolveNTHuman(Character);
 
-        bool FractureImmune = HF.HasAffliction(Character, "cpr_fracturebuff");
+        bool FractureImmune = HasGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.CprFractureBuff, "cpr_fracturebuff");
 
         // Torso
         if (!FractureImmune && Strength >= 1 && LimbType == LimbType.Torso)
         {
             // Fractured Ribs
-            if (HF.Chance(Strength / 50f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance(Strength / 50f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Specific Organ Damage
-            HF.AddAffliction(Character, "lungdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "heartdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "liverdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "kidneydamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "organdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LungDamage, "lungdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.HeartDamage, "heartdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LiverDamage, "liverdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.KidneyDamage, "kidneydamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.OrganDamage, "organdamage", Strength * HF.RandomRange(0f, 1f));
 
             // Pneumothorax
-            if (HasLungs(Character) && Strength >= 5 && HF.Chance(
-                Strength / 50f * (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f)))
+            if (HasLungs(NTCharacter, Character) && Strength >= 5 && HF.Chance(
+                Strength / 50f * NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
             }
         }
 
@@ -555,25 +667,25 @@ public static class OnDamaged
 
                 float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
 
-                HF.AddAfflictionResisted(Character, "concussion", Reduction);
+                AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
 
             // Fractured Skull
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Fractured Neck
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 10f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
-                HF.AddAffliction(Character, "fracturedneck", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.FracturedNeck, "fracturedneck", 5);
             }
 
             // Neurotrauma
             if (Strength >= 5 && HF.Chance(0.7f))
             {
-                HF.AddAffliction(Character, "neurotrauma", Strength * HF.RandomRange(0.1f, 0.4f));
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Neurotrauma, "neurotrauma", Strength * HF.RandomRange(0.1f, 0.4f));
             }
         }
 
@@ -584,21 +696,21 @@ public static class OnDamaged
             if (Strength > 15
                 && HF.LimbIsBroken(Character, LimbType, false)
                 && !(HF.LimbIsAmputated(Character, LimbType))
-                && HF.Chance(Strength / 100f * (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f)))
+                && HF.Chance(Strength / 100f * NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance))
             {
                 HF.AmputateLimbAndGenerateItem(null, LimbType, Character, true);
             }
 
             // Fractures
-            if (HF.Chance((Strength - 2f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance((Strength - 2f) / 60f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Dislocation
             if (HF.Chance(Math.Clamp((Strength - 2f) / 80f, 0f, 0.5f)
-                * (float)NTC.GetMultiplier(NTCharacter, "dislocationchance")
-                * NTConfig.Get("NT_dislocationChance", 1f))
+                * NTC.GetMultiplier(NTCharacter, "dislocationchance")
+                * NTConfig.Hot.DislocationChance)
                 && !(HF.LimbIsAmputated(Character, LimbType)))
             {
                 HF.DislocateLimb(Character, LimbType);
@@ -612,32 +724,32 @@ public static class OnDamaged
     public static void InternalDamage(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
-        LimbType = HF.NormalizeLimbType(LimbType);
+        LimbType = NTPerfCache.NormalizeLimbTypeFast(LimbType);
 
         // Deal with Multipliers
-        var NTCharacter = NTHuman.getNTHumanFromCharacter(Character);
+        var NTCharacter = ResolveNTHuman(Character);
 
         // Torso
         if (Strength >= 1 && LimbType == LimbType.Torso)
         {
             // Fractured Ribs
-            if (HF.Chance((Strength - 5f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance((Strength - 5f) / 50f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Specific Organ Damage
-            HF.AddAffliction(Character, "lungdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "heartdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "liverdamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "kidneydamage", Strength * HF.RandomRange(0f, 1f));
-            HF.AddAffliction(Character, "organdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LungDamage, "lungdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.HeartDamage, "heartdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.LiverDamage, "liverdamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.KidneyDamage, "kidneydamage", Strength * HF.RandomRange(0f, 1f));
+            AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.OrganDamage, "organdamage", Strength * HF.RandomRange(0f, 1f));
 
             // Pneumothorax
-            if (HasLungs(Character) && Strength >= 5 && HF.Chance(
-                (Strength - 5f) / 50f * (float)NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Get("NT_pneumothoraxChance", 1f)))
+            if (HasLungs(NTCharacter, Character) && Strength >= 5 && HF.Chance(
+                (Strength - 5f) / 50f * NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance))
             {
-                HF.AddAffliction(Character, "pneumothorax", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.Pneumothorax, "pneumothorax", 5);
             }
         }
 
@@ -652,19 +764,19 @@ public static class OnDamaged
 
                 float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
 
-                HF.AddAfflictionResisted(Character, "concussion", Reduction);
+                AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
 
             // Fractured Skull
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 5f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 5f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Fractured Neck
-            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 5f) / 60f, 0.7f) * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (Strength >= 15 && HF.Chance(Math.Min((Strength - 5f) / 60f, 0.7f) * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
-                HF.AddAffliction(Character, "fracturedneck", 5);
+                AddGlobal(NTCharacter, Character, NTPerfCache.WellKnownSlots.FracturedNeck, "fracturedneck", 5);
             }
         }
 
@@ -675,19 +787,19 @@ public static class OnDamaged
             if (Strength > 10
                 && HF.LimbIsBroken(Character, LimbType, false)
                 && !(HF.LimbIsAmputated(Character, LimbType))
-                && HF.Chance((Strength - 10f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Get("NT_traumaticAmputationChance", 1f)))
+                && HF.Chance((Strength - 10f) / 60f * NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance))
             {
                 HF.AmputateLimbAndGenerateItem(null, LimbType, Character, true);
             }
 
             // Fractures
-            if (HF.Chance((Strength - 5f) / 60f * (float)NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Get("NT_fractureChance", 1f)))
+            if (HF.Chance((Strength - 5f) / 60f * NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance))
             {
                 HF.BreakLimb(Character, LimbType);
             }
 
             // Dislocations
-            if (HF.Chance(0.25f * (float)NTC.GetMultiplier(NTCharacter, "dislocationchance") * NTConfig.Get("NT_dislocationChance", 1f)) && !(HF.LimbIsAmputated(Character, LimbType)))
+            if (HF.Chance(0.25f * NTC.GetMultiplier(NTCharacter, "dislocationchance") * NTConfig.Hot.DislocationChance) && !(HF.LimbIsAmputated(Character, LimbType)))
             {
                 HF.DislocateLimb(Character, LimbType);
             }

@@ -72,6 +72,7 @@ namespace Neurotrauma
         private static ConfigEntry? entryFallDamageSeriousInjuryChance;
         private static ConfigEntry? entrySurgeryTableHealsMore;
         private static ConfigEntry? entryDoExtraMatriarchHealing;
+        private static ConfigEntry? entryCreatureNoFallDamage;
 
         internal static class Hot
         {
@@ -89,15 +90,19 @@ namespace Neurotrauma
             public static float StrokeChance = 1f;
             public static bool FracturesRemoveCasts = true;
             public static float FractureChance = 1f;
+            public static int FractureChanceInt = 1;
             public static float PneumothoraxChance = 1f;
+            public static int PneumothoraxChanceInt = 1;
             public static float TamponadeChance = 1f;
             public static float TraumaticAmputationChance = 1f;
             public static float DislocationChance = 1f;
             public static float FallDamage = 1f;
             public static float FallDamageCeiling = 1f;
             public static float FallDamageSeriousInjuryChance = 1f;
+            public static int FallDamageSeriousInjuryChanceInt = 1;
             public static bool SurgeryTableHealsMore = false;
             public static bool DoExtraMatriarchHealing = false;
+            public static IEnumerable<string>? CreatureNoFallDamage = null;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -148,6 +153,7 @@ namespace Neurotrauma
                 Entries.TryGetValue("NT_falldamageSeriousInjuryChance", out entryFallDamageSeriousInjuryChance);
                 Entries.TryGetValue("NT_SurgeryTableHealsMore", out entrySurgeryTableHealsMore);
                 Entries.TryGetValue("NT_DoExtraMatriarchHealing", out entryDoExtraMatriarchHealing);
+                Entries.TryGetValue("NT_creatureNoFallDamage", out entryCreatureNoFallDamage);
 
                 hotBoundEntriesCount = Entries.Count;
                 hotEntriesBound = true;
@@ -167,15 +173,19 @@ namespace Neurotrauma
             Hot.StrokeChance = ReadHotFloat(entryStrokeChance, 1f);
             Hot.FracturesRemoveCasts = ReadHotBool(entryFracturesRemoveCasts, true);
             Hot.FractureChance = ReadHotFloat(entryFractureChance, 1f);
+            Hot.FractureChanceInt = ReadHotInt(entryFractureChance, 1);
             Hot.PneumothoraxChance = ReadHotFloat(entryPneumothoraxChance, 1f);
+            Hot.PneumothoraxChanceInt = ReadHotInt(entryPneumothoraxChance, 1);
             Hot.TamponadeChance = ReadHotFloat(entryTamponadeChance, 1f);
             Hot.TraumaticAmputationChance = ReadHotFloat(entryTraumaticAmputationChance, 1f);
             Hot.DislocationChance = ReadHotFloat(entryDislocationChance, 1f);
             Hot.FallDamage = ReadHotFloat(entryFallDamage, 1f);
             Hot.FallDamageCeiling = ReadHotFloat(entryFallDamageCeiling, 1f);
             Hot.FallDamageSeriousInjuryChance = ReadHotFloat(entryFallDamageSeriousInjuryChance, 1f);
+            Hot.FallDamageSeriousInjuryChanceInt = ReadHotInt(entryFallDamageSeriousInjuryChance, 1);
             Hot.SurgeryTableHealsMore = ReadHotBool(entrySurgeryTableHealsMore, false);
             Hot.DoExtraMatriarchHealing = ReadHotBool(entryDoExtraMatriarchHealing, false);
+            Hot.CreatureNoFallDamage = entryCreatureNoFallDamage?.Value as IEnumerable<string>;
         }
 
         private static ConfigEntryType StringToConfigEntry(string Type)

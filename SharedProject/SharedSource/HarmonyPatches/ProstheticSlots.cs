@@ -12,18 +12,44 @@ namespace Neurotrauma
     [HarmonyPatch]
     public static class ProstheticSlotPatch
     {
-        private static bool HasBonesSawed(Character character, LimbType GivenLimbType) => character.IsDead || HF.HasAfflictionLimb(character, "sawedbones", HF.NormalizeLimbType(GivenLimbType), 100f);
+        private static readonly Identifier SawedBonesId = NTPerfCache.GetIdentifier("sawedbones");
+
+        private static bool HasBonesSawed(Character character, LimbType GivenLimbType)
+        {
+            if (character == null) return false;
+            if (character.IsDead) return true;
+            if (character.CharacterHealth == null) return false;
+
+            CharacterHealth charHealth = character.CharacterHealth;
+            LimbType limbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (limbType == LimbType.LeftLeg && HF.LimbIsAmputated(character, limbType))
+            {
+                limbType = LimbType.LeftThigh;
+            }
+            else if (limbType == LimbType.RightLeg && HF.LimbIsAmputated(character, limbType))
+            {
+                limbType = LimbType.RightThigh;
+            }
+
+            Limb? limb = character.AnimController?.GetLimb(limbType);
+            if (limb == null) return false;
+
+            Affliction? aff = NTPerfCache.GetAfflictionOnLimbFast(charHealth, SawedBonesId, limb);
+            return aff != null && aff.Strength >= 100f;
+        }
 
         [HarmonyPatch(typeof(Item), nameof(Item.IsStuckInHandSlot), MethodType.Getter), HarmonyPostfix]
         private static void IsStuckInHandSlot_Postfix(Item __instance, ref bool __result)
         {
             if (__result || __instance.ParentInventory is not CharacterInventory inventory || inventory.Owner is not Character character) return;
 
-            foreach (LimbType limb in HF.ArmsLegsToCheck)
+            int idx = inventory.FindIndex(__instance);
+            if ((uint)idx >= (uint)inventory.SlotTypes.Length) return;
+
+            LimbType limb = HF.ProstheticSlotToLimb(inventory.SlotTypes[idx]);
+            if (limb != LimbType.None)
             {
-                if (!inventory.IsInLimbSlot(__instance, HF.LimbToProstheticSlot(limb))) continue;
                 __result = !HasBonesSawed(character, limb);
-                return;
             }
         }
 
@@ -67,7 +93,7 @@ namespace Neurotrauma
 
             RichString tooltip = RichString.ColorizeText(TextManager.Get($"slottype.{ProstheticSlot}"), GUIStyle.TextColorBright);
             tooltip += '\n' + TextManager.Get("Neurotrauma.Prosthetics.LimbNotSawed");
-            Traverse.Create(__instance).Property(nameof(Inventory.SlotReference.Tooltip)).SetValue(RichString.Rich(tooltip));
+            __instance.Tooltip = RichString.Rich(tooltip);
         }
 #endif
     }

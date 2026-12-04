@@ -9,6 +9,11 @@ public static class NTSurgeryTable
 
     private static readonly Random random = new Random();
 
+    private static readonly Identifier OperatingTableId = NTPerfCache.GetIdentifier("operatingtable");
+    private static readonly Identifier CardiacArrestId = NTPerfCache.GetIdentifier("cardiacarrest");
+    private static readonly Identifier IncreasedHeartrateId = NTPerfCache.GetIdentifier("increasedheartrate");
+    private static readonly Identifier FibrillationId = NTPerfCache.GetIdentifier("fibrillation");
+
     // Pulls the Heartrate of a character
     private static float GetHeartrate(Character character)
     {
@@ -18,18 +23,19 @@ public static class NTSurgeryTable
             return 0;
         }
 
+        CharacterHealth charHealth = character.CharacterHealth;
         float Heartrate = NormalHeartrate;
 
         // Heartrate is 0 if in Cardiac Arrest
-        var cardiacarrest = character.CharacterHealth.GetAffliction("cardiacarrest");
+        Affliction? cardiacarrest = NTPerfCache.GetAfflictionFast(charHealth, CardiacArrestId);
         if (cardiacarrest != null && cardiacarrest.Strength >= 0.5f)
         {
             return 0;
         }
 
         // Adjust based on fibrillation status
-        var IncreasedHeartrate = character.CharacterHealth.GetAffliction("increasedheartrate");
-        var Fibrillation = character.CharacterHealth.GetAffliction("fibrillation");
+        Affliction? IncreasedHeartrate = NTPerfCache.GetAfflictionFast(charHealth, IncreasedHeartrateId);
+        Affliction? Fibrillation = NTPerfCache.GetAfflictionFast(charHealth, FibrillationId);
 
         if (Fibrillation != null)
         {
@@ -76,9 +82,7 @@ public static class NTSurgeryTable
         }
 
         // Check if anyone is laying on the table
-        // Let me do this like lua, fucking tupid
-        var Sleeper = ControllerComponent.GetType().GetProperty("User");
-        var Target = Sleeper?.GetValue(ControllerComponent) as Barotrauma.Character;
+        Character? Target = ControllerComponent.User;
 
         // If no one on the table, find the character with the least vitality in the targets
         if (Target == null || !Target.IsHuman)
@@ -87,27 +91,14 @@ public static class NTSurgeryTable
 
             if (Targets != null)
             {
-                foreach (var t in Targets)
+                for (int i = 0; i < Targets.Count; i++)
                 {
-                    if (t.GetType() == typeof(Barotrauma.Character))
-                    {
-                        var value = t as Barotrauma.Character;
-                        if (value.Name != null && value.IsHuman && value.Vitality < minVitality)
-                        {
-                            minVitality = value.Vitality;
-                            Target = value;
-                        }
-                    }
-                }
-
-                /*foreach (var value in Targets)
-                {
-                    if (value.Name != null && value.IsHuman && value.Vitality < minVitality)
+                    if (Targets[i] is Character value && value.Name != null && value.IsHuman && value.Vitality < minVitality)
                     {
                         minVitality = value.Vitality;
                         Target = value;
                     }
-                }*/
+                }
             }
         }
 
@@ -186,24 +177,62 @@ public static class NTSurgeryTable
 
     public static class SurgeryTableControllerOverride
     {
-        private static bool IsSurgeryTable;
+        private static Controller? activeSurgeryTableController;
 
         // For any controller, an update loop runs (so also for Deconstructors and whatnot). Check if in this specific update we're looking at a Surgery Table.
-        public static void Prefix_Update(Controller __instance) => IsSurgeryTable = __instance.Item.Prefab.Identifier == "operatingtable";
+        public static void Prefix_Update(Controller __instance) =>
+            activeSurgeryTableController = __instance.Item.Prefab.Identifier == OperatingTableId ? __instance : null;
 
         // Reset post-update so we dont fuck things up long term.
-        public static void Postfix_Update() => IsSurgeryTable = false;
+        public static void Postfix_Update() => activeSurgeryTableController = null;
 
         // Is the character in question on a Surgery Table?
-        private static bool IsOnSurgeryTable(Character Character) => Character != null && Item.ItemList.Any(Item => Item.Prefab.Identifier == "operatingtable" && Item.GetComponent<Controller>()?.User == Character);
+        private static bool IsOnSurgeryTable(Character? character)
+        {
+            if (character == null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(activeSurgeryTableController?.User, character))
+            {
+                return true;
+            }
+
+            Item? selected = character.SelectedItem;
+            if (selected != null && selected.Prefab.Identifier == OperatingTableId && ReferenceEquals(selected.GetComponent<Controller>()?.User, character))
+            {
+                return true;
+            }
+
+            Item? selectedSecondary = character.SelectedSecondaryItem;
+            if (selectedSecondary != null && selectedSecondary.Prefab.Identifier == OperatingTableId && ReferenceEquals(selectedSecondary.GetComponent<Controller>()?.User, character))
+            {
+                return true;
+            }
+
+            var items = Item.ItemList;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item item = items[i];
+                if (item.Prefab.Identifier == OperatingTableId && ReferenceEquals(item.GetComponent<Controller>()?.User, character))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         public static bool Prefix_SetSelectedCharacter(Character __instance, Character value)
         {
-            // Who we grabbing?
-            var SelectedCharacter = __instance.SelectedCharacter;
+            if (activeSurgeryTableController == null || value != null)
+            {
+                return true;
+            }
 
             // Prevent deselection if a surgery table is updating and the current target is on a surgery table (returning false prevents the original SelectedCharacter setter from fucking it up).
-            return !(IsSurgeryTable && value == null && IsOnSurgeryTable(SelectedCharacter));
+            return !IsOnSurgeryTable(__instance.SelectedCharacter);
         }
     }
 }

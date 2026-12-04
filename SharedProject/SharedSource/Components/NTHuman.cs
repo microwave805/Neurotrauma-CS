@@ -617,7 +617,7 @@ public class NTHuman
         return false;
     }
 
-    internal void BeginUpdateCycle(bool managedByHooks = false)
+    internal void BeginUpdateCycle(bool managedByHooks = false, bool forDamage = false)
     {
         if (cycleDepth > 0)
         {
@@ -632,7 +632,7 @@ public class NTHuman
         vitalityDirty = false;
 
         NTPerfCache.EnsureCachesFreshForCycle();
-        RefreshCycleState();
+        RefreshCycleState(recomputeHookFlags: true, forDamage: forDamage);
 
         ActiveCycleCharacter = this.Human;
         ActiveCycleHuman = this;
@@ -1184,12 +1184,30 @@ public class NTHuman
         return HF.GetResistance(this.Human, fallbackId, limbType);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddGlobalAfflictionResistedFast(int allSlotId, string fallbackId, float strength, Character? aggressor = null)
+    {
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                HF.AddGlobalAfflictionResistedInCycle(this, in entry, fallbackId, strength, aggressor);
+                return;
+            }
+        }
+
+        HF.AddAfflictionResisted(this.Human, fallbackId, strength, aggressor);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RefreshCycleStateAfterExternalCall()
+    internal void RefreshCycleStateAfterExternalCall(bool forDamage = false)
     {
         SyncBuiltinStatsFromDicts();
         NTPerfCache.EnsureCachesFreshForCycle();
-        NTPerfCache.CycleHookFlags freshFlags = NTPerfCache.ComputeCycleHookFlags(EventService);
+        NTPerfCache.CycleHookFlags freshFlags = forDamage && !NTPerfCache.UseWaveHookFlags
+            ? NTPerfCache.ComputeDamageCycleHookFlags(EventService)
+            : NTPerfCache.ComputeCycleHookFlags(EventService);
         if (NTPerfCache.UseWaveHookFlags)
         {
             NTPerfCache.WaveHookFlags = freshFlags;
@@ -1204,7 +1222,7 @@ public class NTHuman
         }
     }
 
-    private void RefreshCycleState(bool recomputeHookFlags = true)
+    private void RefreshCycleState(bool recomputeHookFlags = true, bool forDamage = false)
     {
         Character? character = this.Human;
         CharacterHealth? charHealth = character?.CharacterHealth;
@@ -1345,7 +1363,7 @@ public class NTHuman
 
         if (recomputeHookFlags)
         {
-            NTPerfCache.CycleHookFlags flags = NTPerfCache.GetCycleHookFlagsForBeginCycle(EventService);
+            NTPerfCache.CycleHookFlags flags = NTPerfCache.GetCycleHookFlagsForBeginCycle(EventService, forDamage);
             cycleHookFlags = flags;
             cycleHasApplyAfflictionHooks = (flags & NTPerfCache.CycleHookFlags.ApplyAffliction) != 0;
             cycleHasReduceAfflictionPatch = (flags & NTPerfCache.CycleHookFlags.ReduceAffliction) != 0;

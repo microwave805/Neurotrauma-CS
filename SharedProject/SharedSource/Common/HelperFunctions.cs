@@ -1851,6 +1851,43 @@ namespace Neurotrauma
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void AddGlobalAfflictionResistedInCycle(
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            string fallbackId,
+            float strength,
+            Character? aggressor)
+        {
+            Character target = activeHuman.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            AfflictionPrefab? prefab = entry.Prefab;
+            if (prefab == null || target == null || charHealth == null)
+            {
+                AddAfflictionResisted(target!, fallbackId, strength, aggressor);
+                return;
+            }
+
+            Character resolvedAggressor = aggressor ?? target;
+            Affliction? aff = activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
+            float prevStrength = aff == null ? 0f : NormalizeFloat(aff.Strength);
+            float resistance = activeHuman.GetResistanceInCycle(charHealth, prefab, LimbType.Torso);
+            float nextStrength = NormalizeFloat(strength * (1f - resistance) + prevStrength);
+
+            if (!prefab.LimbSpecific)
+            {
+                if (!activeHuman.HasValidTorsoLimb && activeHuman.GetCachedLimb(LimbType.Torso, excludeSevered: false) == null)
+                {
+                    return;
+                }
+
+                SetGlobalAfflictionWithExistingInCycle(target, charHealth, activeHuman, in entry, prefab, aff, nextStrength, resolvedAggressor);
+                return;
+            }
+
+            SetAfflictionLimbCore(target, fallbackId, in entry, LimbType.Torso, nextStrength, resolvedAggressor, activeHuman);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void SetGlobalAfflictionWithExistingInCycle(
             Character target,
             CharacterHealth charHealth,
@@ -2415,7 +2452,13 @@ namespace Neurotrauma
         /// <param name="Strength">Dislocation strength. Negative values will reduce it.</param>
         public static void DislocateLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                activeHuman.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.Dislocation, "dislocation", GivenLimbType, Strength, Character);
+                return;
+            }
+
             AddAfflictionLimb(Character, "dislocation", GivenLimbType, Strength, Character);
         }
 
@@ -2427,7 +2470,30 @@ namespace Neurotrauma
         /// <param name="Strength">Fracture strength. Negative values will reduce it.</param>
         public static void BreakLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                if (GivenLimbType == LimbType.Head)
+                {
+                    activeHuman.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.FracturedSkull, "fracturedskull", GivenLimbType, Strength, Character);
+                }
+                else if (GivenLimbType == LimbType.Torso)
+                {
+                    activeHuman.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.FracturedRibs, "fracturedribs", GivenLimbType, Strength, Character);
+                }
+                else
+                {
+                    activeHuman.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.FracturedExtremity, "fracturedextremity", GivenLimbType, Strength, Character);
+
+                    if (Strength > 0 && NTConfig.Hot.FracturesRemoveCasts
+                        && activeHuman.HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.PlasterCast))
+                    {
+                        activeHuman.SetLimbAfflictionFast(NTPerfCache.WellKnownSlots.PlasterCast, "plastercast", GivenLimbType, 0);
+                    }
+                }
+                return;
+            }
 
             if (GivenLimbType == LimbType.Head)
             {
@@ -2456,7 +2522,20 @@ namespace Neurotrauma
         /// <param name="Strength">Arterial Cut strength. Negative values will reduce it.</param>
         public static void ArteryCutLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                if (GivenLimbType == LimbType.Torso)
+                {
+                    activeHuman.AddGlobalAfflictionFast(NTPerfCache.WellKnownSlots.AorticRupture, "aorticrupture", Strength);
+                }
+                else
+                {
+                    activeHuman.AddLimbAfflictionFast(NTPerfCache.WellKnownSlots.ArterialCut, "arterialcut", GivenLimbType, Strength, Character);
+                }
+                return;
+            }
+
             if (GivenLimbType == LimbType.Torso)
             {
                 AddAffliction(Character, "aorticrupture", Strength);
@@ -2476,7 +2555,14 @@ namespace Neurotrauma
         /// <returns>True if the limb is dislocated, else False. Additionally, returns a MinAmount of 100 if IsArm is True; else MinAmount is 0.</returns>
         public static bool LimbIsDislocated(Character Character, LimbType GivenLimbType, bool IsArm = false)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                int slot = NTPerfCache.WellKnownSlots.Dislocation;
+                return activeHuman.HasAnyAfflictionInSnap(slot)
+                    && activeHuman.HasLimbAfflictionFast(slot, GivenLimbType, "dislocation", IsArm ? 100f : 0f);
+            }
 
             if (IsArm) 
             { 
@@ -2495,7 +2581,14 @@ namespace Neurotrauma
         /// <returns>True if the limb is fractured, else False. Additionally, returns a MinAmount of 100 if IsArm is True; else MinAmount is 0.</returns>
         public static bool LimbIsBroken(Character Character, LimbType GivenLimbType, bool IsArm = false)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                int slot = NTPerfCache.WellKnownSlots.FracturedExtremity;
+                return activeHuman.HasAnyAfflictionInSnap(slot)
+                    && activeHuman.HasLimbAfflictionFast(slot, GivenLimbType, "fracturedextremity", IsArm ? 100f : 0f);
+            }
+
             if (IsArm) 
             { 
                 return HasAfflictionLimb(Character, "fracturedextremity", GivenLimbType, 100); 
@@ -2512,7 +2605,13 @@ namespace Neurotrauma
         /// <returns>True if the limb has an arterial cut, else False.</returns>
         public static bool LimbIsArterialCut(Character Character, LimbType GivenLimbType)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                int slot = NTPerfCache.WellKnownSlots.ArterialCut;
+                return activeHuman.HasAnyAfflictionInSnap(slot)
+                    && activeHuman.HasLimbAfflictionFast(slot, GivenLimbType, "arterialcut");
+            }
 
             return HasAfflictionLimb(Character, "arterialcut", GivenLimbType);
         }

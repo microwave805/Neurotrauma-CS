@@ -333,6 +333,7 @@ internal static class NTPerfCache
         public static int AfAdrenaline = -1;
         public static int StimulatedBoneGrowth = -1;
         public static int Burn = -1;
+        public static int Burning = -1;
         public static int Bandaged = -1;
         public static int BandagedDirty = -1;
         public static int Dislocation = -1;
@@ -489,6 +490,7 @@ internal static class NTPerfCache
             AfAdrenaline = ResolveSlot("afadrenaline");
             StimulatedBoneGrowth = ResolveSlot("stimulatedbonegrowth");
             Burn = ResolveSlot("burn");
+            Burning = ResolveSlot("burning");
             Bandaged = ResolveSlot("bandaged");
             BandagedDirty = ResolveSlot("bandageddirty");
             Dislocation = ResolveSlot("dislocation");
@@ -1618,6 +1620,12 @@ internal static class NTPerfCache
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static CycleHookFlags ComputeDamageCycleHookFlags(IEventService? service)
+    {
+        return EventHookInspector.ComputeDamageCycleHookFlags(service);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RefreshWaveHookFlags(IEventService? service)
     {
         WaveHookFlags = EventHookInspector.ComputeCycleHookFlags(service);
@@ -1625,11 +1633,16 @@ internal static class NTPerfCache
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static CycleHookFlags GetCycleHookFlagsForBeginCycle(IEventService? service)
+    internal static CycleHookFlags GetCycleHookFlagsForBeginCycle(IEventService? service, bool forDamage = false)
     {
         if (UseWaveHookFlags && waveHookFlagsValid)
         {
             return WaveHookFlags;
+        }
+
+        if (forDamage && !UseWaveHookFlags)
+        {
+            return EventHookInspector.ComputeDamageCycleHookFlags(service);
         }
 
         CycleHookFlags flags = EventHookInspector.ComputeCycleHookFlags(service);
@@ -2018,6 +2031,9 @@ internal static class NTPerfCache
         private static readonly MethodInfo? miReduceMatchingAfflictions;
         private static readonly bool harmonyMethodsResolved;
         private static readonly bool harmonyReduceMethodsResolved;
+        private static readonly Func<ConcurrentDictionary<IEventService, IEventService>, bool>? dispatchersAreAllBucketsEmpty;
+        private static readonly Func<object, bool>? subscribersBucketIsEmpty;
+        private static readonly Func<object, bool>? legacyBucketIsEmpty;
 
         private static readonly Dictionary<string, object> eventNameKeyCache = new(StringComparer.Ordinal);
 
@@ -2094,6 +2110,10 @@ internal static class NTPerfCache
                 aliasEventFactoryField = eventServiceType.GetField("_luaAliasEventFactory", PrivInst);
                 subscribedDispatchersField = eventServiceType.GetField("_subscribedEventDispatchers", PrivInst);
                 luaPatcherField = eventServiceType.GetField("_luaPatcher", PrivInst);
+
+                dispatchersAreAllBucketsEmpty = BuildTypedConcurrentDictAreAllBucketsEmpty<IEventService, IEventService>();
+                subscribersBucketIsEmpty = BuildBucketIsEmpty(subscribersField);
+                legacyBucketIsEmpty = BuildBucketIsEmpty(legacySubscribersField);
 
                 Type? typeStringKeyType = eventServiceType.GetNestedType("TypeStringKey", BindingFlags.NonPublic);
                 ConstructorInfo? typeCtor = typeStringKeyType?.GetConstructor(new[] { typeof(Type) });
@@ -2214,15 +2234,109 @@ internal static class NTPerfCache
             return key;
         }
 
+        private static Func<ConcurrentDictionary<TKey, TValue>, bool>? BuildTypedConcurrentDictAreAllBucketsEmpty<TKey, TValue>()
+            where TKey : notnull
+        {
+            try
+            {
+                Type dictType = typeof(ConcurrentDictionary<TKey, TValue>);
+                MethodInfo? method = dictType.GetMethod(
+                    "AreAllBucketsEmpty",
+                    BindingFlags.Instance | BindingFlags.NonPublic,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                if (method == null || method.ReturnType != typeof(bool))
+                {
+                    return null;
+                }
+
+                ParameterExpression dictParam = Expression.Parameter(dictType, "dict");
+                return Expression.Lambda<Func<ConcurrentDictionary<TKey, TValue>, bool>>(
+                    Expression.Call(dictParam, method),
+                    dictParam).Compile();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Func<object, bool>? BuildBucketIsEmpty(FieldInfo? outerDictField)
+        {
+            try
+            {
+                if (outerDictField == null || !outerDictField.FieldType.IsGenericType)
+                {
+                    return null;
+                }
+
+                Type[] outerArgs = outerDictField.FieldType.GetGenericArguments();
+                if (outerArgs.Length != 2)
+                {
+                    return null;
+                }
+
+                Type bucketType = outerArgs[1];
+                if (!bucketType.IsGenericType || bucketType.GetGenericTypeDefinition() != typeof(ConcurrentDictionary<,>))
+                {
+                    return null;
+                }
+
+                MethodInfo? method = bucketType.GetMethod(
+                    "AreAllBucketsEmpty",
+                    BindingFlags.Instance | BindingFlags.NonPublic,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                if (method == null || method.ReturnType != typeof(bool))
+                {
+                    return null;
+                }
+
+                ParameterExpression objParam = Expression.Parameter(typeof(object), "bucket");
+                return Expression.Lambda<Func<object, bool>>(
+                    Expression.Call(Expression.Convert(objParam, bucketType), method),
+                    objParam).Compile();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsDispatchersEmpty(ConcurrentDictionary<IEventService, IEventService> dict)
+        {
+            Func<ConcurrentDictionary<IEventService, IEventService>, bool>? fast = dispatchersAreAllBucketsEmpty;
+            return fast != null ? fast(dict) : dict.IsEmpty;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasNonEmptyBucket(object? bucket, Func<object, bool>? fastIsEmpty)
+        {
+            if (bucket == null)
+            {
+                return false;
+            }
+
+            if (fastIsEmpty != null)
+            {
+                return !fastIsEmpty(bucket);
+            }
+
+            return bucket is ICollection coll && coll.Count > 0;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool HasSubscribersForKeyNoDispatchers(object keyObj)
         {
-            if (cachedLegacyDict![keyObj] is ICollection legacyBucket && legacyBucket.Count > 0)
+            if (HasNonEmptyBucket(cachedLegacyDict![keyObj], legacyBucketIsEmpty))
             {
                 return true;
             }
 
-            if (cachedSubscribersDict![keyObj] is ICollection subBucket && subBucket.Count > 0)
+            if (HasNonEmptyBucket(cachedSubscribersDict![keyObj], subscribersBucketIsEmpty))
             {
                 return true;
             }
@@ -2233,7 +2347,7 @@ internal static class NTPerfCache
                 if (aliasTuple != null)
                 {
                     object? targetKey = aliasItem1Field.GetValue(aliasTuple);
-                    if (targetKey != null && cachedSubscribersDict[targetKey] is ICollection aliasBucket && aliasBucket.Count > 0)
+                    if (targetKey != null && HasNonEmptyBucket(cachedSubscribersDict[targetKey], subscribersBucketIsEmpty))
                     {
                         return true;
                     }
@@ -2241,6 +2355,58 @@ internal static class NTPerfCache
             }
 
             return false;
+        }
+
+        internal static CycleHookFlags ComputeDamageCycleHookFlags(IEventService? service)
+        {
+            const CycleHookFlags ConservativeHumanUpdateFlags =
+                CycleHookFlags.PreHook
+                | CycleHookFlags.UpdateStats
+                | CycleHookFlags.FetchAfflictions
+                | CycleHookFlags.UpdateAfflictions
+                | CycleHookFlags.UpdateSymptoms
+                | CycleHookFlags.PostHook;
+
+            CycleHookFlags flags = ConservativeHumanUpdateFlags;
+
+            int watermark = GetPatcherWatermark(service);
+            if (!harmonyChecked || watermark != harmonyCheckedPatcherWatermark)
+            {
+                RecomputeHarmonyPatchState(watermark);
+            }
+
+            if (harmonyHasThirdPartyPatch)
+            {
+                flags |= CycleHookFlags.ApplyAffliction;
+            }
+
+            if (harmonyHasReduceAfflictionPatch)
+            {
+                flags |= CycleHookFlags.ReduceAffliction;
+            }
+
+            if ((flags & CycleHookFlags.ApplyAffliction) != 0)
+            {
+                return flags;
+            }
+
+            if (!reflectionReady || service is not EventService eventService || !EnsureServiceBound(eventService))
+            {
+                return flags | CycleHookFlags.ApplyAffliction;
+            }
+
+            if (!IsDispatchersEmpty(cachedDispatchersDict!))
+            {
+                return flags | CycleHookFlags.ApplyAffliction;
+            }
+
+            if (HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty)
+                || HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty))
+            {
+                flags |= CycleHookFlags.ApplyAffliction;
+            }
+
+            return flags;
         }
 
         internal static CycleHookFlags ComputeCycleHookFlags(IEventService? service)
@@ -2277,7 +2443,7 @@ internal static class NTPerfCache
                 return flags | AllEventServiceHooks;
             }
 
-            if (!cachedDispatchersDict!.IsEmpty)
+            if (!IsDispatchersEmpty(cachedDispatchersDict!))
             {
                 return flags | AllEventServiceHooks;
             }
@@ -2314,8 +2480,8 @@ internal static class NTPerfCache
 
             if ((flags & CycleHookFlags.ApplyAffliction) == 0)
             {
-                if ((cachedSubscribersDict![applyAfflictionTypeKey!] is ICollection typedBucket && typedBucket.Count > 0)
-                    || (cachedLegacyDict![applyAfflictionStringKey!] is ICollection legacyBucket && legacyBucket.Count > 0))
+                if (HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty)
+                    || HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty))
                 {
                     flags |= CycleHookFlags.ApplyAffliction;
                 }
@@ -2336,7 +2502,7 @@ internal static class NTPerfCache
                 return true;
             }
 
-            if (!cachedDispatchersDict!.IsEmpty)
+            if (!IsDispatchersEmpty(cachedDispatchersDict!))
             {
                 return true;
             }
@@ -2361,17 +2527,17 @@ internal static class NTPerfCache
                 return true;
             }
 
-            if (!cachedDispatchersDict!.IsEmpty)
+            if (!IsDispatchersEmpty(cachedDispatchersDict!))
             {
                 return true;
             }
 
-            if (cachedSubscribersDict![applyAfflictionTypeKey!] is ICollection typedBucket && typedBucket.Count > 0)
+            if (HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty))
             {
                 return true;
             }
 
-            if (cachedLegacyDict![applyAfflictionStringKey!] is ICollection legacyBucket && legacyBucket.Count > 0)
+            if (HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty))
             {
                 return true;
             }
