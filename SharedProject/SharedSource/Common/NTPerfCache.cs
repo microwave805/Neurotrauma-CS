@@ -143,6 +143,7 @@ internal static class NTPerfCache
         public readonly bool LimbSpecific;
         public readonly bool HasXmlPrefab;
         public readonly bool IsDefaultBurnManager;
+        public readonly byte BuiltinConstKind;
 
         public ConstantEntry(
             string id,
@@ -152,7 +153,8 @@ internal static class NTPerfCache
             LimbType indicatorLimb,
             bool limbSpecific,
             bool hasXmlPrefab,
-            bool isDefaultBurnManager)
+            bool isDefaultBurnManager,
+            byte builtinConstKind = 0)
         {
             Id = id;
             Prefab = prefab;
@@ -162,6 +164,7 @@ internal static class NTPerfCache
             LimbSpecific = limbSpecific;
             HasXmlPrefab = hasXmlPrefab;
             IsDefaultBurnManager = isDefaultBurnManager;
+            BuiltinConstKind = builtinConstKind;
         }
     }
 
@@ -175,9 +178,11 @@ internal static class NTPerfCache
     private static readonly Dictionary<Identifier, int[]> typeMatchSlotsByType = new();
     private static readonly HashSet<string> vitalityAfflictionIds = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? afflictionsDictVersionGetter =
-        BuildAfflictionsDictIntFieldGetter("_version");
+        BuildDictIntFieldGetter<Affliction, CharacterHealth.LimbHealth>("_version");
     private static readonly Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? afflictionsDictFreeCountGetter =
-        BuildAfflictionsDictIntFieldGetter("_freeCount");
+        BuildDictIntFieldGetter<Affliction, CharacterHealth.LimbHealth>("_freeCount");
+    private static readonly Func<Dictionary<string, int>, int>? stringIntDictVersionGetter =
+        BuildDictIntFieldGetter<string, int>("_version");
     private static int allSlotCount;
     private static int allSlotEpoch = 1;
     private static bool typeMatchIndexBuilt;
@@ -190,21 +195,20 @@ internal static class NTPerfCache
     internal static bool UseWaveHookFlags;
     private static bool waveHookFlagsValid;
 
-    private static Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? BuildAfflictionsDictIntFieldGetter(string fieldName)
+    private static Func<Dictionary<TKey, TValue>, int>? BuildDictIntFieldGetter<TKey, TValue>(string fieldName)
+        where TKey : notnull
     {
         try
         {
-            FieldInfo? field = typeof(Dictionary<Affliction, CharacterHealth.LimbHealth>)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+            Type dictType = typeof(Dictionary<TKey, TValue>);
+            FieldInfo? field = dictType.GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
             if (field == null || field.FieldType != typeof(int))
             {
                 return null;
             }
 
-            ParameterExpression dictParam = Expression.Parameter(
-                typeof(Dictionary<Affliction, CharacterHealth.LimbHealth>),
-                "dict");
-            return Expression.Lambda<Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>>(
+            ParameterExpression dictParam = Expression.Parameter(dictType, "dict");
+            return Expression.Lambda<Func<Dictionary<TKey, TValue>, int>>(
                 Expression.Field(dictParam, field),
                 dictParam).Compile();
         }
@@ -230,6 +234,18 @@ internal static class NTPerfCache
     internal static int GetAfflictionsDictFreeCount(Dictionary<Affliction, CharacterHealth.LimbHealth> dict)
     {
         return afflictionsDictFreeCountGetter != null ? afflictionsDictFreeCountGetter(dict) : -1;
+    }
+
+    internal static bool HasStringIntDictVersionGetter
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => stringIntDictVersionGetter != null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetStringIntDictVersion(Dictionary<string, int> dict)
+    {
+        return stringIntDictVersionGetter != null ? stringIntDictVersionGetter(dict) : -1;
     }
 
     [ThreadStatic]
@@ -345,6 +361,7 @@ internal static class NTPerfCache
         public static int SAmputation = -1;
         public static int ThAmputation = -1;
         public static int ShAmputation = -1;
+        public static int AmputationNt = -1;
         public static int Stun = -1;
         public static int Slowdown = -1;
         public static int Unconsciousness = -1;
@@ -502,6 +519,7 @@ internal static class NTPerfCache
             SAmputation = ResolveSlot("s_amputation");
             ThAmputation = ResolveSlot("th_amputation");
             ShAmputation = ResolveSlot("sh_amputation");
+            AmputationNt = ResolveSlot("amputation_nt");
             Stun = ResolveSlot("stun");
             Slowdown = ResolveSlot("slowdown");
             Unconsciousness = ResolveSlot("unconsciousness");
@@ -1848,7 +1866,8 @@ internal static class NTPerfCache
                 indicatorLimb,
                 entry.LimbSpecific,
                 hasXmlPrefab: true,
-                entry.IsDefaultBurnManager);
+                entry.IsDefaultBurnManager,
+                entry.BuiltinConstKind);
 
             if ((uint)entry.SlotId < (uint)Slots.Length)
             {
@@ -1973,6 +1992,11 @@ internal static class NTPerfCache
                 bool isDefaultBurnManager = string.Equals(affId, "burnmanager", StringComparison.Ordinal)
                     && NTAfflictionsToAdd.DefaultBurnManagerAction != null
                     && ReferenceEquals(ntPrefab.UpdateAction, NTAfflictionsToAdd.DefaultBurnManagerAction);
+                byte builtinConstKind = ntPrefab.BuiltinConstKind != 0
+                    && ReferenceEquals(ntPrefab.UpdateAction, ntPrefab.BuiltinDefaultAction)
+                    && !ntPrefab.DelayLimbUpdates
+                    ? ntPrefab.BuiltinConstKind
+                    : (byte)0;
 
                 constEntries.Add(new ConstantEntry(
                     affId,
@@ -1982,7 +2006,8 @@ internal static class NTPerfCache
                     slot.IndicatorLimb,
                     ntPrefab.LimbSpecific,
                     hasXml,
-                    isDefaultBurnManager));
+                    isDefaultBurnManager,
+                    builtinConstKind));
 
                 estimate += ntPrefab.LimbSpecific ? limbCount : 1;
             }

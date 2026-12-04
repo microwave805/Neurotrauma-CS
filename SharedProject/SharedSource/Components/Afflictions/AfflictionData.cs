@@ -7,14 +7,35 @@ using FloatStat = Neurotrauma.NTStats.BuiltinFloatSlot;
 
 namespace Neurotrauma;
 
+internal enum BuiltinConstKind : byte
+{
+    None = 0,
+    LungDamage = 1,
+    IncreasedHeartrate = 2,
+    HeartDamage = 3,
+    KidneyDamage = 4,
+    LiverDamage = 5,
+    GiveIn = 6,
+    LockedHands = 7,
+    Neurotrauma = 8,
+    Slowdown = 9,
+    Stun = 10,
+    BurnManager = 11,
+    BloodPressure = 12,
+    Hypoxemia = 13,
+    Immunity = 14,
+    OnWheelchair = 15,
+    ForceProne = 16,
+}
+
 public class NTAfflictionsToAdd
 {
 
     private static List<NTAfflictionPrefab> AfflictionsToAdd = new List<NTAfflictionPrefab>();
 
-    private static readonly Identifier ArmLockId = NTPerfCache.GetIdentifier("armlock");
-    private static readonly Identifier HandcuffsId = NTPerfCache.GetIdentifier("handcuffs");
-    private static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
+    internal static readonly Identifier ArmLockId = NTPerfCache.GetIdentifier("armlock");
+    internal static readonly Identifier HandcuffsId = NTPerfCache.GetIdentifier("handcuffs");
+    internal static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
     private static readonly Identifier StasisBagId = NTPerfCache.GetIdentifier("stasisbag");
     private static readonly Identifier BodyBagId = NTPerfCache.GetIdentifier("bodybag");
 
@@ -4582,6 +4603,37 @@ public class NTAfflictionsToAdd
             builder.New("stretchers")
             .Build()
             );
+
+        for (int i = 0; i < AfflictionsToAdd.Count; i++)
+        {
+            NTAfflictionPrefab prefab = AfflictionsToAdd[i];
+            BuiltinConstKind kind = prefab.ID switch
+            {
+                "lungdamage" => BuiltinConstKind.LungDamage,
+                "increasedheartrate" => BuiltinConstKind.IncreasedHeartrate,
+                "heartdamage" => BuiltinConstKind.HeartDamage,
+                "kidneydamage" => BuiltinConstKind.KidneyDamage,
+                "liverdamage" => BuiltinConstKind.LiverDamage,
+                "givein" => BuiltinConstKind.GiveIn,
+                "lockedhands" => BuiltinConstKind.LockedHands,
+                "neurotrauma" => BuiltinConstKind.Neurotrauma,
+                "slowdown" => BuiltinConstKind.Slowdown,
+                "stun" => BuiltinConstKind.Stun,
+                "burnmanager" => BuiltinConstKind.BurnManager,
+                "bloodpressure" => BuiltinConstKind.BloodPressure,
+                "hypoxemia" => BuiltinConstKind.Hypoxemia,
+                "immunity" => BuiltinConstKind.Immunity,
+                "onwheelchair" => BuiltinConstKind.OnWheelchair,
+                "forceprone" => BuiltinConstKind.ForceProne,
+                _ => BuiltinConstKind.None,
+            };
+
+            if (kind != BuiltinConstKind.None)
+            {
+                prefab.BuiltinConstKind = (byte)kind;
+                prefab.BuiltinDefaultAction = prefab.UpdateAction;
+            }
+        }
 
         Initialization.NTAfflLoader.Registers(AfflictionsToAdd);
     }

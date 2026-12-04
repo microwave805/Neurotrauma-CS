@@ -230,6 +230,7 @@ public class NTAfflictions
 #pragma warning restore CS8602
 
             aff.UpdateAction = LuaUpdate + aff.UpdateAction;
+            NTPerfCache.InvalidateAfflictionCache();
 
         }
 
@@ -265,6 +266,7 @@ public class NTAfflictions
 #pragma warning restore CS8602
 
             aff.UpdateAction = aff.UpdateAction + LuaUpdate;
+            NTPerfCache.InvalidateAfflictionCache();
 
         }
     }
@@ -489,6 +491,8 @@ public class NTAfflictions
         internal int SlotId = -1;
         internal int XmlAllSlotId = -1;
         internal int XmlAllSlotEpoch = -1;
+        internal byte BuiltinConstKind;
+        internal Action<NTHuman, string, LimbType, float>? BuiltinDefaultAction;
 
         /// <summary>
         /// The main update function of our affliction.

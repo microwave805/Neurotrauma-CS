@@ -179,6 +179,11 @@ public partial class NTStats
         "burndamage",
     };
 
+    internal static readonly Func<NTHuman, float, bool>?[] DefaultBoolStatFns =
+        new Func<NTHuman, float, bool>?[BuiltinBoolSlot.Count];
+    internal static readonly Func<NTHuman, float, float>?[] DefaultFloatStatFns =
+        new Func<NTHuman, float, float>?[BuiltinFloatSlot.Count];
+
     internal readonly struct BoolStatPlanEntry
     {
         public readonly string Name;
@@ -216,12 +221,24 @@ public partial class NTStats
         public readonly BoolStatPlanEntry[] BoolStats;
         public readonly FloatStatPlanEntry[] FloatStats;
         public readonly int KeysVersion;
+        public readonly bool AllBuiltinStatsDefault;
+        public readonly BoolStatPlanEntry[] ExtraBoolStats;
+        public readonly FloatStatPlanEntry[] ExtraFloatStats;
 
-        public StatUpdatePlan(BoolStatPlanEntry[] boolStats, FloatStatPlanEntry[] floatStats, int keysVersion)
+        public StatUpdatePlan(
+            BoolStatPlanEntry[] boolStats,
+            FloatStatPlanEntry[] floatStats,
+            int keysVersion,
+            bool allBuiltinStatsDefault,
+            BoolStatPlanEntry[] extraBoolStats,
+            FloatStatPlanEntry[] extraFloatStats)
         {
             BoolStats = boolStats;
             FloatStats = floatStats;
             KeysVersion = keysVersion;
+            AllBuiltinStatsDefault = allBuiltinStatsDefault;
+            ExtraBoolStats = extraBoolStats;
+            ExtraFloatStats = extraFloatStats;
         }
     }
 
@@ -313,10 +330,54 @@ public partial class NTStats
             }
         }
 
+        BoolStatPlanEntry[] boolArr = boolList.Count > 0 ? boolList.ToArray() : Array.Empty<BoolStatPlanEntry>();
+        FloatStatPlanEntry[] floatArr = floatList.Count > 0 ? floatList.ToArray() : Array.Empty<FloatStatPlanEntry>();
+
+        bool allBuiltinStatsDefault = boolArr.Length >= BuiltinBoolSlot.Count && floatArr.Length >= BuiltinFloatSlot.Count;
+        if (allBuiltinStatsDefault)
+        {
+            for (int i = 0; i < BuiltinBoolSlot.Count; i++)
+            {
+                Func<NTHuman, float, bool>? defaultFn = DefaultBoolStatFns[i];
+                if (defaultFn == null
+                    || boolArr[i].BuiltinSlot != i
+                    || !ReferenceEquals(boolArr[i].UpdateFn, defaultFn))
+                {
+                    allBuiltinStatsDefault = false;
+                    break;
+                }
+            }
+        }
+
+        if (allBuiltinStatsDefault)
+        {
+            for (int i = 0; i < BuiltinFloatSlot.Count; i++)
+            {
+                Func<NTHuman, float, float>? defaultFn = DefaultFloatStatFns[i];
+                if (defaultFn == null
+                    || floatArr[i].BuiltinSlot != i
+                    || !ReferenceEquals(floatArr[i].UpdateFn, defaultFn))
+                {
+                    allBuiltinStatsDefault = false;
+                    break;
+                }
+            }
+        }
+
+        BoolStatPlanEntry[] extraBools = allBuiltinStatsDefault && boolArr.Length > BuiltinBoolSlot.Count
+            ? boolArr[BuiltinBoolSlot.Count..]
+            : Array.Empty<BoolStatPlanEntry>();
+        FloatStatPlanEntry[] extraFloats = allBuiltinStatsDefault && floatArr.Length > BuiltinFloatSlot.Count
+            ? floatArr[BuiltinFloatSlot.Count..]
+            : Array.Empty<FloatStatPlanEntry>();
+
         var plan = new StatUpdatePlan(
-            boolList.Count > 0 ? boolList.ToArray() : Array.Empty<BoolStatPlanEntry>(),
-            floatList.Count > 0 ? floatList.ToArray() : Array.Empty<FloatStatPlanEntry>(),
-            statRegistryKeysVersion);
+            boolArr,
+            floatArr,
+            statRegistryKeysVersion,
+            allBuiltinStatsDefault,
+            extraBools,
+            extraFloats);
 
         cachedPlan = plan;
         builtPlanVersion = statRegistryVersion;

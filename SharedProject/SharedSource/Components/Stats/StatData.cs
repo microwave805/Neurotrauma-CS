@@ -3,7 +3,7 @@ namespace Neurotrauma;
 public partial class NTStats
 {
     static NTStatLoader loader = Initialization.NTStatsLoader;
-    private static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
+    internal static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
 
     public static void DefineAllStats()
     {
@@ -107,7 +107,7 @@ public partial class NTStats
 
         l.Add(new NTStatBool("wheelchaired", false, (C, dt) =>
         {
-            Item OutWearItem = HF.GetItemInOuterWear(C.Human);
+            Item? OutWearItem = HF.GetItemInOuterWearFast(C.Human);
             bool Res = OutWearItem != null && OutWearItem.Prefab.Identifier == NtWheelchairId;
 
             if (Res)
@@ -232,6 +232,26 @@ public partial class NTStats
             }
             return total;
         }));
+
+        for (int i = 0; i < l.Count; i++)
+        {
+            if (l[i] is NTStatBool boolStat)
+            {
+                int slot = GetBuiltinBoolSlot(boolStat.Name);
+                if (slot >= 0)
+                {
+                    DefaultBoolStatFns[slot] = boolStat.UpdateFunction;
+                }
+            }
+            else if (l[i] is NTStatFloat floatStat)
+            {
+                int slot = GetBuiltinFloatSlot(floatStat.Name);
+                if (slot >= 0)
+                {
+                    DefaultFloatStatFns[slot] = floatStat.UpdateFunction;
+                }
+            }
+        }
 
         loader.Registers(l);
     }

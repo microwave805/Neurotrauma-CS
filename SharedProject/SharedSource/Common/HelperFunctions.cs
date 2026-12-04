@@ -397,6 +397,27 @@ namespace Neurotrauma
             return GetCharacterInventorySlot(Character, 4);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Item? GetItemInOuterWearFast(Character? character)
+        {
+            if (character?.Inventory is CharacterInventory ci
+                && ci.slots != null
+                && ci.SlotTypes != null
+                && ci.SlotTypes.Length > 4
+                && ci.SlotTypes[4] == InvSlotType.OuterClothes
+                && ci.slots.Length > 4)
+            {
+                var slot = ci.slots[4];
+                if (slot != null && slot.items.Count > 0)
+                {
+                    return slot.items[0];
+                }
+                return null;
+            }
+
+            return character?.Inventory != null ? GetItemInOuterWear(character) : null;
+        }
+
         /// <summary>
         /// Checks the InnerWear inventory slot of a character for an item.
         /// </summary>
@@ -762,6 +783,79 @@ namespace Neurotrauma
             }, 35);
         }
 
+        private static readonly List<(string ItemIdentifier, Vector2 Position)> pendingPositionItemSpawns = new();
+        private static readonly List<(string ItemIdentifier, Vector2 Position)> pendingPositionItemSpawnsDrain = new();
+        private static readonly List<(string ItemIdentifier, Character Target)> pendingCharacterItemSpawns = new();
+        private static readonly List<(string ItemIdentifier, Character Target)> pendingCharacterItemSpawnsDrain = new();
+
+        internal static void FlushPendingItemSpawns()
+        {
+            if (Entity.Spawner == null)
+            {
+                return;
+            }
+
+            if (pendingPositionItemSpawns.Count > 0)
+            {
+                pendingPositionItemSpawnsDrain.Clear();
+                pendingPositionItemSpawnsDrain.AddRange(pendingPositionItemSpawns);
+                pendingPositionItemSpawns.Clear();
+
+                for (int i = 0; i < pendingPositionItemSpawnsDrain.Count; i++)
+                {
+                    (string itemId, Vector2 pos) = pendingPositionItemSpawnsDrain[i];
+                    SpawnItemAt(itemId, pos);
+                }
+
+                pendingPositionItemSpawnsDrain.Clear();
+            }
+
+            if (pendingCharacterItemSpawns.Count > 0)
+            {
+                pendingCharacterItemSpawnsDrain.Clear();
+                pendingCharacterItemSpawnsDrain.AddRange(pendingCharacterItemSpawns);
+                pendingCharacterItemSpawns.Clear();
+
+                for (int i = 0; i < pendingCharacterItemSpawnsDrain.Count; i++)
+                {
+                    (string itemId, Character target) = pendingCharacterItemSpawnsDrain[i];
+                    if (target != null && !target.Removed && !target.IdFreed)
+                    {
+                        SpawnItemAt(itemId, target.WorldPosition);
+                    }
+                }
+
+                pendingCharacterItemSpawnsDrain.Clear();
+            }
+        }
+
+        internal static void ClearPendingItemSpawns()
+        {
+            if (pendingPositionItemSpawns.Count > 0)
+            {
+                pendingPositionItemSpawns.Clear();
+            }
+            if (pendingCharacterItemSpawns.Count > 0)
+            {
+                pendingCharacterItemSpawns.Clear();
+            }
+        }
+
+        internal static void SpawnItemAtCharacter(string itemIdentifier, Character target)
+        {
+#if CLIENT
+            if (HF.GameIsMultiplayer()) return;
+#endif
+
+            if (Entity.Spawner == null)
+            {
+                pendingCharacterItemSpawns.Add((itemIdentifier, target));
+                return;
+            }
+
+            SpawnItemAt(itemIdentifier, target.WorldPosition);
+        }
+
         /// <summary>
         /// Spawns an item at a given position.
         /// </summary>
@@ -775,17 +869,19 @@ namespace Neurotrauma
 
             if (Entity.Spawner == null)
             {
-                LuaCsSetup.Instance.Timer.Wait((params object[] _) =>
-                {
-                    SpawnItemAt(ItemIdentifier, Position);
-                }, 35);
-
+                pendingPositionItemSpawns.Add((ItemIdentifier, Position));
                 return;
             }
 
             LuaCsSetup.Instance.Timer.Wait((params object[] _) =>
             {
-                ItemPrefab prefab = ItemPrefab.Find(null, ItemIdentifier.ToIdentifier());
+                if (Entity.Spawner == null)
+                {
+                    pendingPositionItemSpawns.Add((ItemIdentifier, Position));
+                    return;
+                }
+
+                ItemPrefab prefab = ItemPrefab.Find(null, NTPerfCache.GetIdentifier(ItemIdentifier));
 
                 Entity.Spawner.AddItemToSpawnQueue(prefab, Position, null, null, null);
             }, 35);
@@ -1435,9 +1531,14 @@ namespace Neurotrauma
 
             if (existing != null)
             {
-                float nextStrength = allowStacking ? appliedStrength + existing.Strength : appliedStrength;
+                float prevStrength = existing.Strength;
+                float nextStrength = allowStacking ? appliedStrength + prevStrength : appliedStrength;
                 float clampedStrength = Math.Min(prefab.MaxStrength, nextStrength);
-                existing.Strength = clampedStrength;
+                bool strengthChanged = clampedStrength != prevStrength;
+                if (strengthChanged)
+                {
+                    existing.Strength = clampedStrength;
+                }
                 if (ReferenceEquals(existing, charHealth.stunAffliction))
                 {
                     target.SetStun(clampedStrength, allowStunDecrease: true, isNetworkMessage: true);
@@ -1448,12 +1549,12 @@ namespace Neurotrauma
                     existing.Source = aggressor;
                 }
 
-                if (entry.HasResistanceEffects && existing.Strength >= prefab.ActivationThreshold)
+                if (entry.HasResistanceEffects && clampedStrength >= prefab.ActivationThreshold)
                 {
                     activeHuman.MarkHasResistanceAffliction();
                 }
 
-                if (entry.AffectsVitality)
+                if (strengthChanged && entry.AffectsVitality)
                 {
                     activeHuman.MarkVitalityDirty();
                 }
@@ -3024,6 +3125,19 @@ namespace Neurotrauma
                 return false;
             }
 
+            if (NTHuman.TryGetActiveCycle(Character, out NTHuman? activeHuman))
+            {
+                if (IsTraumatic)
+                {
+                    activeHuman.SetLimbAfflictionFast(NTPerfCache.WellKnownSlots.ArterialCut, "arterialcut", GivenLimbType, 100f, null);
+                }
+
+                activeHuman.SetLimbAfflictionFast(NTPerfCache.WellKnownSlots.Gangrene, "gangrene", GivenLimbType, 0f, null);
+                activeHuman.SetLimbAfflictionFast(NTPerfCache.WellKnownSlots.AmputationNt, "amputation_nt", GivenLimbType, 100f, null);
+
+                return true;
+            }
+
             if (IsTraumatic)
             {
                 SetAfflictionLimb(Character, "arterialcut", GivenLimbType, 100f, null);
@@ -3068,7 +3182,10 @@ namespace Neurotrauma
                 GetItemInHeadWear(TargetCharacter)?.Drop(TargetCharacter, true);
             }
 
-            bool dropLimb = !LimbIsAmputated(TargetCharacter, GivenLimbType) && !HasAfflictionLimb(TargetCharacter, "gangrene", GivenLimbType, 15);
+            bool hasGangrene = NTHuman.TryGetActiveCycle(TargetCharacter, out NTHuman? activeHuman)
+                ? activeHuman.HasLimbAfflictionFast(NTPerfCache.WellKnownSlots.Gangrene, GivenLimbType, "gangrene", 15f)
+                : HasAfflictionLimb(TargetCharacter, "gangrene", GivenLimbType, 15);
+            bool dropLimb = !hasGangrene;
 
             // Check whether the limb has an equipped prosthetic.
             InvSlotType ProstheticSlot = LimbToProstheticSlot(GivenLimbType);
@@ -3099,8 +3216,7 @@ namespace Neurotrauma
 
             if (IsTraumatic)
             {
-                SetAfflictionLimb(TargetCharacter, "arterialcut", GivenLimbType, 100f, null);
-                SpawnItemAt(itemIdentifier, TargetCharacter.WorldPosition);
+                SpawnItemAtCharacter(itemIdentifier, TargetCharacter);
                 return;
             }
 

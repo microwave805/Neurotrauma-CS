@@ -143,12 +143,14 @@ public class NTHumanUpdate
                 ClearWaveState();
             }
             HF.ClearPendingArmLocks();
+            HF.ClearPendingItemSpawns();
             return;
         }
 
         if (HF.GameIsPaused()) return;
 
         HF.FlushPendingArmLocks();
+        HF.FlushPendingItemSpawns();
 
         if (TickHigh == 0 && TickMedium == 0 && TickLow == 0 && TickMonster == 0)
         {
