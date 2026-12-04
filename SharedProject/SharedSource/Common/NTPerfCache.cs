@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Linq.Expressions;
 using Barotrauma.LuaCs.Events;
 
 namespace Neurotrauma;
@@ -13,28 +14,40 @@ internal static class NTPerfCache
     {
         public readonly Identifier Identifier;
         public readonly AfflictionPrefab? Prefab;
+        public readonly Func<AfflictionPrefab, float, Affliction>? CustomCtorFactory;
+        public readonly int[]? TypeMatchAllSlotIds;
         public readonly int AllSlotId;
         public readonly int EffectsCount;
         public readonly bool AffectsVitality;
         public readonly bool HasResistanceEffects;
+        public readonly bool TargetsHuman;
         public readonly bool CanFastWrite;
+        public readonly bool UsesStandardAfflictionCtor;
 
         public StringAfflictionEntry(
             Identifier identifier,
             AfflictionPrefab? prefab,
+            Func<AfflictionPrefab, float, Affliction>? customCtorFactory,
+            int[]? typeMatchAllSlotIds,
             int allSlotId,
             int effectsCount,
             bool affectsVitality,
             bool hasResistanceEffects,
-            bool canFastWrite)
+            bool targetsHuman,
+            bool canFastWrite,
+            bool usesStandardAfflictionCtor)
         {
             Identifier = identifier;
             Prefab = prefab;
+            CustomCtorFactory = customCtorFactory;
+            TypeMatchAllSlotIds = typeMatchAllSlotIds;
             AllSlotId = allSlotId;
             EffectsCount = effectsCount;
             AffectsVitality = affectsVitality;
             HasResistanceEffects = hasResistanceEffects;
+            TargetsHuman = targetsHuman;
             CanFastWrite = canFastWrite;
+            UsesStandardAfflictionCtor = usesStandardAfflictionCtor;
         }
     }
 
@@ -99,9 +112,13 @@ internal static class NTPerfCache
     private static readonly Dictionary<AfflictionPrefab, int> allPrefabToSlot = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabCanGrantResistance = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<ConstructorInfo, Func<AfflictionPrefab, float, Affliction>?> customCtorFactories = new();
+    private static readonly Dictionary<Identifier, int[]> typeMatchSlotsByType = new();
     private static readonly HashSet<string> vitalityAfflictionIds = new(StringComparer.OrdinalIgnoreCase);
     private static int allSlotCount;
     private static int allSlotEpoch = 1;
+    private static bool typeMatchIndexBuilt;
+    private static int syncedPrefabsCount = -1;
     private static int vitalityListVersion;
     private static int vitalityListSyncedVersion = -1;
     private static int vitalityListSyncedCount = -1;
@@ -320,11 +337,141 @@ internal static class NTPerfCache
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void EnsurePrefabCollectionFresh()
+    {
+        int currentCount = AfflictionPrefab.Prefabs.prefabs.Count;
+        if (syncedPrefabsCount < 0)
+        {
+            syncedPrefabsCount = currentCount;
+            return;
+        }
+
+        if (currentCount != syncedPrefabsCount)
+        {
+            InvalidateAfflictionCache();
+            syncedPrefabsCount = currentCount;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void EnsureTypeMatchIndexBuilt()
+    {
+        if (typeMatchIndexBuilt)
+        {
+            return;
+        }
+
+        typeMatchSlotsByType.Clear();
+        Dictionary<Identifier, List<int>>? grouped = null;
+
+        foreach (AfflictionPrefab prefab in AfflictionPrefab.Prefabs)
+        {
+            Identifier typeId = prefab.AfflictionType;
+            if (typeId.IsEmpty || typeId == prefab.Identifier)
+            {
+                continue;
+            }
+
+            grouped ??= new Dictionary<Identifier, List<int>>();
+            if (!grouped.TryGetValue(typeId, out List<int>? slots))
+            {
+                slots = new List<int>(2);
+                grouped[typeId] = slots;
+            }
+
+            slots.Add(GetAllPrefabSlotId(prefab));
+        }
+
+        if (grouped != null)
+        {
+            foreach (KeyValuePair<Identifier, List<int>> kvp in grouped)
+            {
+                typeMatchSlotsByType[kvp.Key] = kvp.Value.ToArray();
+            }
+        }
+
+        typeMatchIndexBuilt = true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Func<AfflictionPrefab, float, Affliction>? GetOrCompileCustomCtorFactory(ConstructorInfo? ctor)
+    {
+        if (ctor == null || ctor.DeclaringType == null || !typeof(Affliction).IsAssignableFrom(ctor.DeclaringType))
+        {
+            return null;
+        }
+
+        if (customCtorFactories.TryGetValue(ctor, out Func<AfflictionPrefab, float, Affliction>? cached))
+        {
+            return cached;
+        }
+
+        Func<AfflictionPrefab, float, Affliction>? compiled = null;
+        try
+        {
+            ParameterInfo[] parameters = ctor.GetParameters();
+            if (parameters.Length == 2
+                && parameters[0].ParameterType.IsAssignableFrom(typeof(AfflictionPrefab))
+                && parameters[1].ParameterType == typeof(float))
+            {
+                ParameterExpression prefabParam = Expression.Parameter(typeof(AfflictionPrefab), "prefab");
+                ParameterExpression strengthParam = Expression.Parameter(typeof(float), "strength");
+                Expression prefabArg = parameters[0].ParameterType == typeof(AfflictionPrefab)
+                    ? prefabParam
+                    : Expression.Convert(prefabParam, parameters[0].ParameterType);
+                NewExpression newExpr = Expression.New(ctor, prefabArg, strengthParam);
+                Expression body = ctor.DeclaringType == typeof(Affliction)
+                    ? newExpr
+                    : Expression.Convert(newExpr, typeof(Affliction));
+                compiled = Expression.Lambda<Func<AfflictionPrefab, float, Affliction>>(body, prefabParam, strengthParam).Compile();
+            }
+        }
+        catch
+        {
+            compiled = null;
+        }
+
+        customCtorFactories[ctor] = compiled;
+        return compiled;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Affliction InstantiateFast(in StringAfflictionEntry entry, float strength, Character? source)
+    {
+        AfflictionPrefab prefab = entry.Prefab!;
+        if (entry.UsesStandardAfflictionCtor)
+        {
+            return new Affliction(prefab, strength) { Source = source };
+        }
+
+        Func<AfflictionPrefab, float, Affliction>? factory = entry.CustomCtorFactory;
+        if (factory != null)
+        {
+            Affliction aff = factory(prefab, strength);
+            aff.Source = source;
+            return aff;
+        }
+
+        return prefab.Instantiate(strength, source);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetStringAfflictionEntry(string? id, out StringAfflictionEntry entry)
     {
         if (string.IsNullOrEmpty(id))
         {
-            entry = new StringAfflictionEntry(Identifier.Empty, null, -1, -1, affectsVitality: true, hasResistanceEffects: true, canFastWrite: false);
+            entry = new StringAfflictionEntry(
+                Identifier.Empty,
+                null,
+                null,
+                null,
+                -1,
+                -1,
+                affectsVitality: true,
+                hasResistanceEffects: true,
+                targetsHuman: false,
+                canFastWrite: false,
+                usesStandardAfflictionCtor: false);
             return false;
         }
 
@@ -345,33 +492,78 @@ internal static class NTPerfCache
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool ResolveStringAfflictionEntrySlow(string id, out StringAfflictionEntry entry)
     {
+        EnsurePrefabCollectionFresh();
+
         Identifier identifier = GetIdentifier(id);
         AfflictionPrefab? prefab = GetAfflictionPrefab(id);
         if (prefab == null)
         {
-            entry = new StringAfflictionEntry(identifier, null, -1, -1, affectsVitality: true, hasResistanceEffects: true, canFastWrite: false);
+            entry = new StringAfflictionEntry(
+                identifier,
+                null,
+                null,
+                null,
+                -1,
+                -1,
+                affectsVitality: true,
+                hasResistanceEffects: true,
+                targetsHuman: false,
+                canFastWrite: false,
+                usesStandardAfflictionCtor: false);
             return false;
         }
+
+        EnsureTypeMatchIndexBuilt();
 
         int effectsCount = prefab.effects?.Count ?? -1;
         int allSlotId = GetAllPrefabSlotId(prefab);
         bool affectsVitality = AffectsVitality(prefab, id);
         bool hasResistance = PrefabCanGrantResistance(prefab);
 
-        bool canFastWrite = prefab.Duration == 0f
-            && prefab.KarmaChangeOnApplied == 0f
+        bool targetsHuman;
+        Identifier[]? targetSpecies = prefab.TargetSpecies;
+        if (targetSpecies == null || targetSpecies.Length == 0)
+        {
+            targetsHuman = true;
+        }
+        else
+        {
+            targetsHuman = false;
+            Identifier humanSpecies = CharacterPrefab.HumanSpeciesName;
+            for (int i = 0; i < targetSpecies.Length; i++)
+            {
+                if (targetSpecies[i] == humanSpecies)
+                {
+                    targetsHuman = true;
+                    break;
+                }
+            }
+        }
+
+        bool canFastWrite = targetsHuman
             && prefab.AfflictionType != AfflictionPrefab.StunType
-            && prefab.AfflictionType != AfflictionPrefab.EMPType
-            && (prefab.TargetSpecies == null || prefab.TargetSpecies.Length == 0);
+            && prefab.AfflictionType != AfflictionPrefab.EMPType;
+
+        ConstructorInfo? ctor = prefab.constructor;
+        bool usesStandardAfflictionCtor = ctor?.DeclaringType == typeof(Affliction);
+        Func<AfflictionPrefab, float, Affliction>? customCtorFactory = usesStandardAfflictionCtor
+            ? null
+            : GetOrCompileCustomCtorFactory(ctor);
+
+        typeMatchSlotsByType.TryGetValue(identifier, out int[]? typeMatchAllSlotIds);
 
         entry = new StringAfflictionEntry(
             identifier,
             prefab,
+            customCtorFactory,
+            typeMatchAllSlotIds,
             allSlotId,
             effectsCount,
             affectsVitality,
             hasResistance,
-            canFastWrite);
+            targetsHuman,
+            canFastWrite,
+            usesStandardAfflictionCtor);
 
         stringAfflictionCache[id] = entry;
         return true;
@@ -648,6 +840,9 @@ internal static class NTPerfCache
         prefabAffectsVitality.Clear();
         prefabCanGrantResistance.Clear();
         allPrefabToSlot.Clear();
+        typeMatchSlotsByType.Clear();
+        typeMatchIndexBuilt = false;
+        syncedPrefabsCount = -1;
         allSlotCount = 0;
         allSlotEpoch++;
         vitalityListVersion++;
@@ -677,6 +872,12 @@ internal static class NTPerfCache
     internal static bool HasThirdPartyApplyAfflictionPatch(IEventService? service)
     {
         return EventHookInspector.HasThirdPartyApplyAfflictionPatch(service);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasReduceAfflictionHooks(IEventService? service)
+    {
+        return EventHookInspector.HasReduceAfflictionHooks(service);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -950,7 +1151,10 @@ internal static class NTPerfCache
         private static readonly MethodInfo? miAddLimbAfflictionLimb;
         private static readonly MethodInfo? miAddLimbAfflictionCore;
         private static readonly MethodInfo? miAddAffliction;
+        private static readonly MethodInfo? miReduceAfflictionOnLimb;
+        private static readonly MethodInfo? miReduceMatchingAfflictions;
         private static readonly bool harmonyMethodsResolved;
+        private static readonly bool harmonyReduceMethodsResolved;
 
         private static readonly Dictionary<string, object> eventNameKeyCache = new(StringComparer.Ordinal);
 
@@ -965,6 +1169,7 @@ internal static class NTPerfCache
 
         private static bool harmonyChecked;
         private static bool harmonyHasThirdPartyPatch;
+        private static bool harmonyHasReduceAfflictionPatch;
         private static int harmonyCheckedPatcherWatermark = -1;
 
         static EventHookInspector()
@@ -999,11 +1204,26 @@ internal static class NTPerfCache
                     null,
                     new[] { typeof(Affliction), typeof(bool) },
                     null);
+                miReduceAfflictionOnLimb = healthType.GetMethod(
+                    "ReduceAfflictionOnLimb",
+                    AnyInst,
+                    null,
+                    new[] { typeof(Limb), typeof(Identifier), typeof(float), typeof(ActionType?), typeof(Character) },
+                    null);
+                miReduceMatchingAfflictions = healthType.GetMethod(
+                    "ReduceMatchingAfflictions",
+                    AnyInst,
+                    null,
+                    new[] { typeof(float), typeof(ActionType?), typeof(Character) },
+                    null);
 
                 harmonyMethodsResolved = miApplyAffliction != null
                     && miAddLimbAfflictionLimb != null
                     && miAddLimbAfflictionCore != null
                     && miAddAffliction != null;
+
+                harmonyReduceMethodsResolved = miReduceAfflictionOnLimb != null
+                    && miReduceMatchingAfflictions != null;
 
                 Type eventServiceType = typeof(EventService);
                 subscribersField = eventServiceType.GetField("_subscribers", PrivInst);
@@ -1049,6 +1269,7 @@ internal static class NTPerfCache
             {
                 reflectionReady = false;
                 harmonyMethodsResolved = false;
+                harmonyReduceMethodsResolved = false;
             }
         }
 
@@ -1197,6 +1418,19 @@ internal static class NTPerfCache
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int GetPatcherWatermark(IEventService? service)
+        {
+            if (reflectionReady && service is EventService eventService && EnsureServiceBound(eventService))
+            {
+                return (cachedPatcherReg?.Count ?? 0)
+                    + (cachedPatcherPrefix?.Count ?? 0)
+                    + (cachedPatcherPostfix?.Count ?? 0);
+            }
+
+            return 0;
+        }
+
         internal static bool HasThirdPartyApplyAfflictionPatch(IEventService? service)
         {
             if (!harmonyMethodsResolved)
@@ -1204,34 +1438,48 @@ internal static class NTPerfCache
                 return true;
             }
 
-            int watermark = 0;
-            if (reflectionReady && service is EventService eventService && EnsureServiceBound(eventService))
-            {
-                watermark = (cachedPatcherReg?.Count ?? 0)
-                    + (cachedPatcherPrefix?.Count ?? 0)
-                    + (cachedPatcherPostfix?.Count ?? 0);
-            }
-
+            int watermark = GetPatcherWatermark(service);
             if (harmonyChecked && watermark == harmonyCheckedPatcherWatermark)
             {
                 return harmonyHasThirdPartyPatch;
             }
 
-            return RecomputeHarmonyPatchState(watermark);
+            RecomputeHarmonyPatchState(watermark);
+            return harmonyHasThirdPartyPatch;
+        }
+
+        internal static bool HasReduceAfflictionHooks(IEventService? service)
+        {
+            if (!harmonyReduceMethodsResolved)
+            {
+                return true;
+            }
+
+            int watermark = GetPatcherWatermark(service);
+            if (harmonyChecked && watermark == harmonyCheckedPatcherWatermark)
+            {
+                return harmonyHasReduceAfflictionPatch;
+            }
+
+            RecomputeHarmonyPatchState(watermark);
+            return harmonyHasReduceAfflictionPatch;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool RecomputeHarmonyPatchState(int watermark)
+        private static void RecomputeHarmonyPatchState(int watermark)
         {
-            bool hasThirdParty = HasAnyPatch(miApplyAffliction!)
+            harmonyHasThirdPartyPatch = !harmonyMethodsResolved
+                || HasAnyPatch(miApplyAffliction!)
                 || HasAnyPatch(miAddLimbAfflictionLimb!)
                 || HasAnyPatch(miAddAffliction!)
                 || HasNonLuaCsCorePatch(miAddLimbAfflictionCore!);
 
-            harmonyHasThirdPartyPatch = hasThirdParty;
+            harmonyHasReduceAfflictionPatch = !harmonyReduceMethodsResolved
+                || HasAnyPatch(miReduceAfflictionOnLimb!)
+                || HasAnyPatch(miReduceMatchingAfflictions!);
+
             harmonyCheckedPatcherWatermark = watermark;
             harmonyChecked = true;
-            return hasThirdParty;
         }
 
         private static bool HasAnyPatch(MethodInfo method)

@@ -81,6 +81,8 @@ public class NTHumanUpdate
 
         if (!NTConfig.Get("NT_Calculations", true)) return; // Check the config.
 
+        NTPerfCache.EnsurePrefabCollectionFresh();
+
         // reset the intervals as what they are in the config. for optimization we could only refresh them on level load?
 
         int index = 1;

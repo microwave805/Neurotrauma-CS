@@ -259,8 +259,10 @@ public class NTHuman
     private LimbType[]? limbHealthNormalizedTypes;
     private byte severedMask;
     private bool hasAnyResistanceAffliction;
+    private bool isHumanSpecies;
     private bool hasStandardImmunities;
     private bool cycleHasApplyAfflictionHooks;
+    private bool cycleHasReduceAfflictionPatch;
     private bool vitalityDirty;
     private int cycleDepth;
     private bool cycleManagedByHooks;
@@ -277,6 +279,12 @@ public class NTHuman
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => cycleHasApplyAfflictionHooks;
+    }
+
+    internal bool CanFastReduceInCycle
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => !cycleHasReduceAfflictionPatch && hasStandardLimbHealths;
     }
 
     internal int SnapAfflictionCount
@@ -444,6 +452,7 @@ public class NTHuman
     internal bool CanFastWriteInCycle(CharacterHealth charHealth)
     {
         return !cycleHasApplyAfflictionHooks
+            && isHumanSpecies
             && hasStandardImmunities
             && charHealth.MaxVitality == 100f;
     }
@@ -517,6 +526,25 @@ public class NTHuman
         }
 
         return NTPerfCache.GetAfflictionOnLimbByPrefabFast(charHealth, prefab, limb);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal Affliction? GetLimbSnapBySlot(CharacterHealth charHealth, int allSlotId, Limb limb)
+    {
+        EnsureSnapshotSynced(charHealth);
+
+        int healthIndex = limb.HealthIndex;
+        if ((uint)healthIndex < 6u)
+        {
+            int limbSlot = allSlotId * 6 + healthIndex;
+            uint[] gens = limbSnapGen;
+            if ((uint)limbSlot < (uint)gens.Length && gens[limbSlot] == cycleGen)
+            {
+                return limbSnap[limbSlot];
+            }
+        }
+
+        return null;
     }
 
     internal void RecordAfflictionInSnap(
@@ -676,6 +704,7 @@ public class NTHuman
 
         CharacterParams? charParams = character.Params;
         CharacterParams.HealthParams? healthParams = charParams?.Health;
+        isHumanSpecies = character.SpeciesName == CharacterPrefab.HumanSpeciesName;
         hasStandardImmunities = charParams != null
             && healthParams != null
             && !charParams.IsMachine
@@ -683,11 +712,14 @@ public class NTHuman
             && character.NeedsOxygen
             && !healthParams.StunImmunity
             && !healthParams.PoisonImmunity
-            && (healthParams.ImmunityIdentifiers is ICollection<Identifier> immColl
-                ? immColl.Count == 0
-                : !healthParams.ImmunityIdentifiers.Any());
+            && (healthParams.ImmunityIdentifiers is ImmutableHashSet<Identifier> immSet
+                ? immSet.Count == 0
+                : healthParams.ImmunityIdentifiers is IReadOnlyCollection<Identifier> immColl
+                    ? immColl.Count == 0
+                    : !healthParams.ImmunityIdentifiers.Any());
 
         cycleHasApplyAfflictionHooks = NTPerfCache.HasApplyAfflictionHooks(EventService);
+        cycleHasReduceAfflictionPatch = NTPerfCache.HasReduceAfflictionHooks(EventService);
 
         RefreshAfflictionSnapshot(charHealth);
     }

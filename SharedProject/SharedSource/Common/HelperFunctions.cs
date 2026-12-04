@@ -1338,6 +1338,98 @@ namespace Neurotrauma
             );
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ApplyAfflictionFastInCycle(
+            Character target,
+            CharacterHealth charHealth,
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            AfflictionPrefab prefab,
+            Limb realLimb,
+            Affliction? existing,
+            float strength,
+            float resistance,
+            Character? aggressor,
+            bool allowStacking)
+        {
+            if (target.GodMode || (!prefab.IsBuff && charHealth.Unkillable))
+            {
+                return;
+            }
+
+            float appliedStrength;
+            if (!activeHuman.HasAnyResistanceAffliction && resistance == 0f)
+            {
+                appliedStrength = strength;
+            }
+            else
+            {
+                float scaled = strength * charHealth.MaxVitality / 100f / (1f - resistance);
+                if (!allowStacking)
+                {
+                    scaled = NormalizeFloat(scaled);
+                }
+
+                float innerResistance = !activeHuman.HasAnyResistanceAffliction
+                    ? resistance
+                    : NTPerfCache.GetResistanceFast(charHealth, prefab, prefab.LimbSpecific ? realLimb.type : LimbType.None);
+                appliedStrength = scaled * (100f / charHealth.MaxVitality) * (1f - innerResistance);
+            }
+
+            if (existing != null)
+            {
+                float nextStrength = allowStacking ? appliedStrength + existing.Strength : appliedStrength;
+                existing.Strength = Math.Min(prefab.MaxStrength, nextStrength);
+                existing.Duration = prefab.Duration;
+                if (aggressor != null)
+                {
+                    existing.Source = aggressor;
+                }
+
+                if (entry.HasResistanceEffects && existing.Strength >= prefab.ActivationThreshold)
+                {
+                    activeHuman.MarkHasResistanceAffliction();
+                }
+
+                if (entry.AffectsVitality)
+                {
+                    activeHuman.MarkVitalityDirty();
+                }
+
+                return;
+            }
+
+            if (!(appliedStrength > 0f))
+            {
+                return;
+            }
+
+            Affliction added = NTPerfCache.InstantiateFast(in entry, Math.Min(prefab.MaxStrength, appliedStrength), aggressor);
+            CharacterHealth.LimbHealth? lh = prefab.LimbSpecific ? charHealth.limbHealths[realLimb.HealthIndex] : null;
+            charHealth.afflictions.Add(added, lh!);
+            AchievementManager.OnAfflictionReceived(added, target);
+            MedicalClinic.OnAfflictionCountChanged(target);
+            target.HealthUpdateInterval = 0f;
+#if CLIENT
+            if (CharacterHealth.OpenHealthWindow != charHealth && lh != null)
+            {
+                charHealth.selectedLimbIndex = -1;
+            }
+#endif
+            activeHuman.RecordAfflictionInSnap(
+                entry.AllSlotId,
+                prefab,
+                added,
+                realLimb,
+                entry.HasResistanceEffects,
+                charHealth.afflictions.Count);
+
+            if (entry.AffectsVitality)
+            {
+                activeHuman.MarkVitalityDirty();
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SyncActiveCycleAfterFallbackWrite(
             NTHuman activeHuman,
@@ -1708,47 +1800,24 @@ namespace Neurotrauma
             }
 
             if (activeHuman != null
-                && existing != null
                 && entry.CanFastWrite
-                && !ReferenceEquals(existing, charHealth.stunAffliction)
-                && activeHuman.CanFastWriteInCycle(charHealth))
+                && activeHuman.CanFastWriteInCycle(charHealth)
+                && (existing != null
+                    ? !ReferenceEquals(existing, charHealth.stunAffliction)
+                    : (!Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count)))
             {
-                if (Target.GodMode || (!Prefab.IsBuff && charHealth.Unkillable))
-                {
-                    return;
-                }
-
-                float appliedStrength;
-                if (!activeHuman.HasAnyResistanceAffliction && Resistance == 0f)
-                {
-                    appliedStrength = normalizedStrength;
-                }
-                else
-                {
-                    float scaled = NormalizeFloat(normalizedStrength * charHealth.MaxVitality / 100f / (1f - Resistance));
-                    float innerResistance = !activeHuman.HasAnyResistanceAffliction
-                        ? Resistance
-                        : NTPerfCache.GetResistanceFast(charHealth, Prefab, Prefab.LimbSpecific ? RealLimb.type : LimbType.None);
-                    appliedStrength = scaled * (100f / charHealth.MaxVitality) * (1f - innerResistance);
-                }
-
-                existing.Strength = Math.Min(Prefab.MaxStrength, appliedStrength);
-                existing.Duration = 0f;
-                if (Aggressor != null)
-                {
-                    existing.Source = Aggressor;
-                }
-
-                if (entry.HasResistanceEffects && existing.Strength >= Prefab.ActivationThreshold)
-                {
-                    activeHuman.MarkHasResistanceAffliction();
-                }
-
-                if (entry.AffectsVitality)
-                {
-                    activeHuman.MarkVitalityDirty();
-                }
-
+                ApplyAfflictionFastInCycle(
+                    Target,
+                    charHealth,
+                    activeHuman,
+                    in entry,
+                    Prefab,
+                    RealLimb,
+                    existing,
+                    normalizedStrength,
+                    Resistance,
+                    Aggressor,
+                    allowStacking: false);
                 return;
             }
 
@@ -1804,6 +1873,67 @@ namespace Neurotrauma
 
             if (Strength < 0)
             {
+                if (activeHuman != null
+                    && activeHuman.CanFastReduceInCycle
+                    && entry.AllSlotId >= 0
+                    && !entry.Identifier.IsEmpty
+                    && (Aggressor == null || Aggressor.characterTalents == null || Aggressor.characterTalents.Count == 0))
+                {
+                    CharacterHealth reduceHealth = Target.CharacterHealth;
+                    if (reduceHealth != null
+                        && reduceHealth.limbHealths.Count == 6
+                        && (uint)RealLimb.HealthIndex < 6u)
+                    {
+                        activeHuman.EnsureSnapshotSynced(reduceHealth);
+
+                        bool hasTypeMatchOnLimb = false;
+                        int[]? typeMatchSlots = entry.TypeMatchAllSlotIds;
+                        if (typeMatchSlots != null)
+                        {
+                            for (int i = 0; i < typeMatchSlots.Length; i++)
+                            {
+                                if (activeHuman.GetLimbSnapBySlot(reduceHealth, typeMatchSlots[i], RealLimb) != null)
+                                {
+                                    hasTypeMatchOnLimb = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!hasTypeMatchOnLimb)
+                        {
+                            Affliction? existingReduce = activeHuman.GetLimbSnapBySlot(reduceHealth, entry.AllSlotId, RealLimb);
+                            if (existingReduce == null)
+                            {
+                                return;
+                            }
+
+                            float amount = NormalizeFloat(-Strength);
+                            if (amount <= 0f)
+                            {
+                                return;
+                            }
+
+                            if (existingReduce.Strength < amount)
+                            {
+                                existingReduce.Strength = 0f;
+                                AchievementManager.OnAfflictionRemoved(existingReduce, Target);
+                            }
+                            else
+                            {
+                                existingReduce.Strength -= amount;
+                            }
+
+                            if (entry.AffectsVitality)
+                            {
+                                activeHuman.MarkVitalityDirty();
+                            }
+
+                            return;
+                        }
+                    }
+                }
+
                 Target.CharacterHealth.ReduceAfflictionOnLimb(
                     RealLimb,
                     entry.Identifier,
@@ -1842,47 +1972,24 @@ namespace Neurotrauma
                     ? activeHuman.GetLimbSnapByPrefab(charHealth, entry.AllSlotId, Prefab, RealLimb)
                     : activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
 
-                if (existing != null
-                    && entry.CanFastWrite
-                    && !ReferenceEquals(existing, charHealth.stunAffliction)
-                    && activeHuman.CanFastWriteInCycle(charHealth))
+                if (entry.CanFastWrite
+                    && activeHuman.CanFastWriteInCycle(charHealth)
+                    && (existing != null
+                        ? !ReferenceEquals(existing, charHealth.stunAffliction)
+                        : (!Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count)))
                 {
-                    if (Target.GodMode || (!Prefab.IsBuff && charHealth.Unkillable))
-                    {
-                        return;
-                    }
-
-                    float appliedStrength;
-                    if (!activeHuman.HasAnyResistanceAffliction && Resistance == 0f)
-                    {
-                        appliedStrength = Strength;
-                    }
-                    else
-                    {
-                        float scaled = Strength * charHealth.MaxVitality / 100f / (1f - Resistance);
-                        float innerResistance = !activeHuman.HasAnyResistanceAffliction
-                            ? Resistance
-                            : NTPerfCache.GetResistanceFast(charHealth, Prefab, Prefab.LimbSpecific ? RealLimb.type : LimbType.None);
-                        appliedStrength = scaled * (100f / charHealth.MaxVitality) * (1f - innerResistance);
-                    }
-
-                    existing.Strength = Math.Min(Prefab.MaxStrength, appliedStrength + existing.Strength);
-                    existing.Duration = 0f;
-                    if (Aggressor != null)
-                    {
-                        existing.Source = Aggressor;
-                    }
-
-                    if (entry.HasResistanceEffects && existing.Strength >= Prefab.ActivationThreshold)
-                    {
-                        activeHuman.MarkHasResistanceAffliction();
-                    }
-
-                    if (entry.AffectsVitality)
-                    {
-                        activeHuman.MarkVitalityDirty();
-                    }
-
+                    ApplyAfflictionFastInCycle(
+                        Target,
+                        charHealth,
+                        activeHuman,
+                        in entry,
+                        Prefab,
+                        RealLimb,
+                        existing,
+                        Strength,
+                        Resistance,
+                        Aggressor,
+                        allowStacking: true);
                     return;
                 }
             }
