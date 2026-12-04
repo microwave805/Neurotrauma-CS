@@ -186,6 +186,7 @@ internal static class NTPerfCache
         public static int Stun = -1;
         public static int Slowdown = -1;
         public static int Unconsciousness = -1;
+        public static int Luabotomy = -1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void EnsureFresh()
@@ -243,6 +244,7 @@ internal static class NTPerfCache
             Stun = ResolveSlot("stun");
             Slowdown = ResolveSlot("slowdown");
             Unconsciousness = ResolveSlot("unconsciousness");
+            Luabotomy = ResolveSlot("luabotomy");
 
             syncedEpoch = allSlotEpoch;
             syncedPrefabsCount = AfflictionPrefab.Prefabs.prefabs.Count;
@@ -1006,6 +1008,12 @@ internal static class NTPerfCache
         get => NTAfflictionIndex.SlotCount;
     }
 
+    internal static int AfflictionIndexEpoch
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => NTAfflictionIndex.IndexEpoch;
+    }
+
     internal static int ConstantSlotEstimate
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1054,6 +1062,13 @@ internal static class NTPerfCache
         private static int builtVersion;
         private static int builtRegistryCount = -1;
         private static int builtConstCount = -1;
+        private static int indexEpoch = 1;
+
+        internal static int IndexEpoch
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => indexEpoch;
+        }
 
         private static readonly Dictionary<AfflictionPrefab, NTAfflictions.NTAfflictionPrefab?> prefabToNT =
             new(ReferenceEqualityComparer.Instance);
@@ -1241,6 +1256,7 @@ internal static class NTPerfCache
             builtVersion = cacheVersion;
             builtRegistryCount = registry.Count;
             builtConstCount = constList.Count;
+            indexEpoch++;
         }
     }
 

@@ -183,6 +183,46 @@ namespace Neurotrauma
             return GivenLimbType != LimbType.Torso && GivenLimbType != LimbType.Head;
         }
 
+        private static readonly Identifier ArmLockId = NTPerfCache.GetIdentifier("armlock");
+        private static readonly HashSet<(Character Character, bool IsLeft)> pendingArmLocks = new();
+        private static readonly List<(Character Character, bool IsLeft)> pendingArmLocksDrain = new();
+
+        internal static void FlushPendingArmLocks()
+        {
+            if (pendingArmLocks.Count == 0 || Entity.Spawner == null)
+            {
+                return;
+            }
+
+            pendingArmLocksDrain.Clear();
+            foreach ((Character Character, bool IsLeft) entry in pendingArmLocks)
+            {
+                pendingArmLocksDrain.Add(entry);
+            }
+            pendingArmLocks.Clear();
+
+            for (int i = 0; i < pendingArmLocksDrain.Count; i++)
+            {
+                (Character character, bool isLeft) = pendingArmLocksDrain[i];
+                if (!IsCharacterValid(character) || character.IsDead)
+                {
+                    continue;
+                }
+
+                ForceArmLock(character, isLeft ? "LeftArm" : "RightArm");
+            }
+
+            pendingArmLocksDrain.Clear();
+        }
+
+        internal static void ClearPendingArmLocks()
+        {
+            if (pendingArmLocks.Count > 0)
+            {
+                pendingArmLocks.Clear();
+            }
+        }
+
         /// <summary>
         /// Locks an Arm by force-occupying that inventory slot.
         /// </summary>
@@ -198,21 +238,32 @@ namespace Neurotrauma
                 }
 #endif
 
+            if (!IsCharacterValid(Character) || Character.IsDead)
+            {
+                return;
+            }
+
             // Safety check!
             if (ArmToLock != "LeftArm" && ArmToLock != "RightArm")
             {
                 return;
             }
 
-            // If the Entity Spawner isn't initialized yet, skip a game tick and try again!
+            // Determine which Arm should be locked, then set the Inventory Slot accordingly.
+            bool IsLeft = ArmToLock == "LeftArm";
+
+            // If the Entity Spawner isn't initialized yet, deduplicate and flush once it is available.
             if (Entity.Spawner == null)
             {
-                LuaCsSetup.Instance.Timer.Wait((params object[] _) => { ForceArmLock(Character, ArmToLock); }, 35);
+                pendingArmLocks.Add((Character, IsLeft));
                 return;
             }
 
-            // Determine which Arm should be locked, then set the Inventory Slot accordingly.
-            bool IsLeft = ArmToLock == "LeftArm";
+            if (Character.Inventory == null)
+            {
+                return;
+            }
+
             int HandIndex = IsLeft ? 5 : 6;
             InvSlotType Slot = IsLeft ? InvSlotType.LeftHand : InvSlotType.RightHand;
 
@@ -226,11 +277,16 @@ namespace Neurotrauma
 
             LuaCsSetup.Instance.Timer.Wait((params object[] _) =>
             {
-                ItemPrefab ArmLock = ItemPrefab.Find(null, "armlock".ToIdentifier());
+                if (!IsCharacterValid(Character) || Character.IsDead || Entity.Spawner == null)
+                {
+                    return;
+                }
+
+                ItemPrefab ArmLock = ItemPrefab.Find(null, ArmLockId);
 
                 Entity.Spawner.AddItemToSpawnQueue(ArmLock, Character.WorldPosition, null, null, (Item spawnedItem) =>
                 {
-                    if (Character.Inventory != null)
+                    if (IsCharacterValid(Character) && Character.Inventory != null)
                     {
                         Character.Inventory.TryPutItem(spawnedItem, null, [Slot]);
                     }
