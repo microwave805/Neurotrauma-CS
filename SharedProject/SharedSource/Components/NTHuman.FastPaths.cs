@@ -438,6 +438,280 @@ public partial class NTHuman
         }
     }
 
+    internal void InvokeBuiltinConst(BuiltinConstKind kind, string id, LimbType limb, float dT)
+    {
+        if (cycleDepth > 0)
+        {
+            InvokeBuiltinConstInCycle(kind, id, limb, dT);
+            return;
+        }
+
+        BeginUpdateCycle();
+        try
+        {
+            SyncBuiltinStatsFromDicts();
+            InvokeBuiltinConstInCycle(kind, id, limb, dT);
+        }
+        finally
+        {
+            EndUpdateCycle();
+        }
+    }
+
+    internal void InvokeBuiltinActive(BuiltinActiveKind kind, string id, LimbType limb, float dT)
+    {
+        if (cycleDepth > 0)
+        {
+            TryExecuteBuiltinActiveFast((byte)kind, id, limb, dT);
+            return;
+        }
+
+        BeginUpdateCycle();
+        try
+        {
+            SyncBuiltinStatsFromDicts();
+            TryExecuteBuiltinActiveFast((byte)kind, id, limb, dT);
+        }
+        finally
+        {
+            EndUpdateCycle();
+        }
+    }
+
+    private void InvokeBuiltinConstInCycle(BuiltinConstKind kind, string id, LimbType limb, float dT)
+    {
+        Character? human = this.Human;
+        CharacterHealth? charHealth = human?.CharacterHealth;
+        if (human == null || charHealth == null)
+        {
+            return;
+        }
+
+        EnsureSnapshotSynced(charHealth);
+        ExecuteBuiltinConstBody(kind, human, charHealth, globalSnap, globalSnapGen, cycleGen, id, limb, dT);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private bool ExecuteBuiltinConstBody(
+        BuiltinConstKind kind,
+        Character human,
+        CharacterHealth charHealth,
+        Affliction?[] gSnap,
+        uint[] gGen,
+        uint gen,
+        string affID,
+        LimbType limb,
+        float dT)
+    {
+        switch (kind)
+        {
+            case BuiltinConstKind.LungDamage:
+            {
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+
+                float curStr = SnapGlobalStrength(gSnap, gGen, gen, Slots.LungDamage);
+                float newOrganDamage = GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (curStr <= 0f && newOrganDamage == 0f
+                    && GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !SnapPresent(gGen, gen, Slots.LungDamage))
+                {
+                    return true;
+                }
+
+                ExecuteLungDamageActive(affID, curStr, newOrganDamage, dT);
+                return true;
+            }
+
+            case BuiltinConstKind.IncreasedHeartrate:
+                ExecuteIncreasedHeartrateBody(charHealth, gSnap, gGen, gen, affID, dT);
+                return true;
+
+            case BuiltinConstKind.HeartDamage:
+            {
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+
+                float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.HeartDamage);
+                float newOrganDamage = GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (str <= 0f && newOrganDamage == 0f
+                    && GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !SnapPresent(gGen, gen, Slots.HeartDamage))
+                {
+                    return true;
+                }
+
+                ExecuteHeartDamageActive(affID, str, newOrganDamage, dT);
+                return true;
+            }
+
+            case BuiltinConstKind.KidneyDamage:
+            {
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+
+                float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.KidneyDamage);
+                float newOrganDamage = GetFloatStatFast(FloatStat.NewOrganDamage);
+                float bp = SnapGlobalStrength(gSnap, gGen, gen, Slots.BloodPressure);
+                if (str <= 0f && newOrganDamage == 0f && bp <= 120f
+                    && GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !SnapPresent(gGen, gen, Slots.KidneyDamage))
+                {
+                    return true;
+                }
+
+                ExecuteKidneyDamageActive(affID, str, newOrganDamage, bp, dT);
+                return true;
+            }
+
+            case BuiltinConstKind.LiverDamage:
+            {
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+
+                float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.LiverDamage);
+                float newOrganDamage = GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (str <= 0f && newOrganDamage == 0f
+                    && GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !SnapPresent(gGen, gen, Slots.LiverDamage))
+                {
+                    return true;
+                }
+
+                ExecuteLiverDamageActive(affID, str, newOrganDamage, dT);
+                return true;
+            }
+
+            case BuiltinConstKind.GiveIn:
+            {
+                bool needsGiveIn = HasSymptomFast(Sym.Unconsciousness, "unconsciousness")
+                    || SnapGlobalStrength(gSnap, gGen, gen, Slots.Unconsciousness) > 0f
+                    || SnapGlobalStrength(gSnap, gGen, gen, Slots.SpinalCordInjury) > 0f;
+
+                if (needsGiveIn || SnapPresent(gGen, gen, Slots.GiveIn))
+                {
+                    SetGlobalAfflictionFast(Slots.GiveIn, affID, needsGiveIn ? 2f : 0f);
+                }
+                return true;
+            }
+
+            case BuiltinConstKind.LockedHands:
+                ExecuteLockedHandsFast(human, gGen, gen, affID);
+                return true;
+
+            case BuiltinConstKind.Neurotrauma:
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+                ExecuteNeurotraumaFast(gSnap, gGen, gen, affID, dT);
+                return true;
+
+            case BuiltinConstKind.Slowdown:
+            {
+                float slowdown = GetFloatStatFast(FloatStat.Slowdown);
+                int slowdownSlot = Slots.Slowdown;
+                if ((uint)slowdownSlot < (uint)gGen.Length && gGen[slowdownSlot] == gen)
+                {
+                    Affliction? existingSlowdown = gSnap[slowdownSlot];
+                    if (existingSlowdown == null
+                        || existingSlowdown.Strength != slowdown
+                        || existingSlowdown.Prefab.Duration != 0f
+                        || charHealth.MaxVitality != 100f)
+                    {
+                        SetGlobalAfflictionFast(slowdownSlot, affID, slowdown);
+                    }
+                }
+                else if (slowdown > 0f)
+                {
+                    SetGlobalAfflictionFast(slowdownSlot, affID, slowdown);
+                }
+                return true;
+            }
+
+            case BuiltinConstKind.Stun:
+            {
+                if (SnapGlobalStrength(gSnap, gGen, gen, Slots.SpinalCordInjury) > 0f
+                    || SnapGlobalStrength(gSnap, gGen, gen, Slots.Anesthesia) > 15f
+                    || HasSymptomFast(Sym.Unconsciousness, "unconsciousness"))
+                {
+                    float val = Math.Max(5f, SnapGlobalStrength(gSnap, gGen, gen, Slots.Stun));
+                    SetGlobalAfflictionFast(Slots.Stun, affID, val);
+                    human.Stun = val;
+                }
+                return true;
+            }
+
+            case BuiltinConstKind.BurnManager:
+            {
+                bool hasBurn = SnapPresent(gGen, gen, Slots.Burn);
+                bool hasFirst = SnapPresent(gGen, gen, Slots.FirstDegreeBurn);
+                bool hasSecond = SnapPresent(gGen, gen, Slots.SecondDegreeBurn);
+                bool hasThird = SnapPresent(gGen, gen, Slots.ThirdDegreeBurn);
+                if (hasBurn || hasFirst || hasSecond || hasThird)
+                {
+                    ExecuteBurnManagerActive(limb, hasBurn, hasFirst, hasSecond, hasThird);
+                }
+                return true;
+            }
+
+            case BuiltinConstKind.BloodPressure:
+                ExecuteBloodPressureBody(gSnap, gGen, gen, affID);
+                return true;
+
+            case BuiltinConstKind.Hypoxemia:
+                if (GetBoolStatFast(BoolStat.Stasis)) return true;
+                ExecuteHypoxemiaFast(gSnap, gGen, gen, affID, dT);
+                return true;
+
+            case BuiltinConstKind.Immunity:
+                ExecuteImmunityBody(human, gSnap, gGen, gen, affID, dT);
+                return true;
+
+            case BuiltinConstKind.OnWheelchair:
+            {
+                Item? outerWear = GetOuterWearInCycleFast(human);
+                bool keep = SnapGlobalStrength(gSnap, gGen, gen, Slots.Unconsciousness) <= 0f
+                    && (HasSymptomFast(Sym.OnWheelchair, "onwheelchair")
+                        || (outerWear != null && outerWear.Prefab.Identifier == NTAfflictionsToAdd.NtWheelchairId));
+
+                if (keep || SnapPresent(gGen, gen, Slots.OnWheelchair))
+                {
+                    SetGlobalAfflictionFast(Slots.OnWheelchair, affID, keep ? 2f : 0f);
+                }
+
+                if (!keep)
+                {
+                    SetSymptomFalseFast(Sym.OnWheelchair, affID);
+                }
+                else
+                {
+                    ExecuteOnWheelchairActive(charHealth);
+                }
+                return true;
+            }
+
+            case BuiltinConstKind.ForceProne:
+            {
+                bool keep = SnapGlobalStrength(gSnap, gGen, gen, Slots.Unconsciousness) <= 0f
+                    && !human.IsClimbing
+                    && !GetBoolStatFast(BoolStat.Wheelchaired)
+                    && (HasSymptomFast(Sym.ForceProne, "forceprone")
+                        || (GetBoolStatFast(BoolStat.LockLeftLeg) && GetBoolStatFast(BoolStat.LockRightLeg)));
+
+                if (keep || SnapPresent(gGen, gen, Slots.ForceProne))
+                {
+                    SetGlobalAfflictionFast(Slots.ForceProne, affID, keep ? 2f : 0f);
+                }
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private bool TryExecuteBuiltinActiveFast(byte activeKind, string affID, LimbType limb, float dT)
     {

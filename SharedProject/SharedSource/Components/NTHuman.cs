@@ -1845,7 +1845,7 @@ public partial class NTHuman
                                     return;
                                 }
 
-                                float clamped = Math.Min(entry.MaxStrength, normalizedStrength);
+                                float clamped = Math.Min(entry.MaxStrength, HF.NormalizeFloat(normalizedStrength * 100f / 100f));
                                 if (clamped != prev)
                                 {
                                     existing.Strength = clamped;
@@ -1920,7 +1920,7 @@ public partial class NTHuman
                                     return;
                                 }
 
-                                float clamped = Math.Min(entry.MaxStrength, next);
+                                float clamped = Math.Min(entry.MaxStrength, HF.NormalizeFloat(next * 100f / 100f));
                                 if (clamped != prev)
                                 {
                                     existing.Strength = clamped;
@@ -1987,7 +1987,7 @@ public partial class NTHuman
                                 return;
                             }
 
-                            float clamped = Math.Min(entry.MaxStrength, normalizedStrength);
+                            float clamped = Math.Min(entry.MaxStrength, HF.NormalizeFloat(normalizedStrength * 100f / 100f));
                             if (clamped != prev)
                             {
                                 existing.Strength = clamped;
@@ -2098,7 +2098,7 @@ public partial class NTHuman
                         if (existing != null)
                         {
                             float prev = existing.Strength;
-                            float clamped = Math.Min(entry.MaxStrength, prev + delta);
+                            float clamped = Math.Min(entry.MaxStrength, prev + (delta * 100f / 100f));
                             if (clamped != prev)
                             {
                                 existing.Strength = clamped;
@@ -2193,7 +2193,7 @@ public partial class NTHuman
                     if (existing != null)
                     {
                         float prev = existing.Strength;
-                        float clamped = Math.Min(entry.MaxStrength, prev + delta);
+                        float clamped = Math.Min(entry.MaxStrength, prev + (delta * 100f / 100f));
                         if (clamped != prev)
                         {
                             existing.Strength = clamped;
@@ -3571,253 +3571,49 @@ public partial class NTHuman
             return false;
         }
 
+        BuiltinConstKind kind = (BuiltinConstKind)aff.BuiltinConstKind;
+        int expectedDelay = kind == BuiltinConstKind.IncreasedHeartrate ? 2 : 0;
+        float expectedDefault = (kind == BuiltinConstKind.BloodPressure || kind == BuiltinConstKind.Immunity) ? 100f : 0f;
+        bool expectedLimbSpecific = kind == BuiltinConstKind.BurnManager;
+        if (aff.Delay != expectedDelay || aff.DefaultStrength != expectedDefault || aff.LimbSpecific != expectedLimbSpecific)
+        {
+            return false;
+        }
+
         EnsureSnapshotSynced(charHealth);
         Affliction?[] gSnap = globalSnap;
         uint[] gGen = globalSnapGen;
         uint gen = cycleGen;
 
-        switch ((BuiltinConstKind)aff.BuiltinConstKind)
+        if (kind == BuiltinConstKind.IncreasedHeartrate)
         {
-            case BuiltinConstKind.LungDamage:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-
-                float curStr = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.LungDamage);
-                float newOrganDamage = GetFloatStatFast(NTStats.BuiltinFloatSlot.NewOrganDamage);
-                if (curStr <= 0f && newOrganDamage == 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) >= 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) >= 0f
-                    && dT >= 0f
-                    && !SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.LungDamage))
-                {
-                    return true;
-                }
-
-                ExecuteLungDamageActive(affID, curStr, newOrganDamage, dT);
-                return true;
-            }
-
-            case BuiltinConstKind.IncreasedHeartrate:
-                if (aff.Delay != 2 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                ExecuteIncreasedHeartrateFast(charHealth, gSnap, gGen, gen, affID, dT);
-                return true;
-
-            case BuiltinConstKind.HeartDamage:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-
-                float str = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.HeartDamage);
-                float newOrganDamage = GetFloatStatFast(NTStats.BuiltinFloatSlot.NewOrganDamage);
-                if (str <= 0f && newOrganDamage == 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) >= 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) >= 0f
-                    && dT >= 0f
-                    && !SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.HeartDamage))
-                {
-                    return true;
-                }
-
-                ExecuteHeartDamageActive(affID, str, newOrganDamage, dT);
-                return true;
-            }
-
-            case BuiltinConstKind.KidneyDamage:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-
-                float str = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.KidneyDamage);
-                float newOrganDamage = GetFloatStatFast(NTStats.BuiltinFloatSlot.NewOrganDamage);
-                float bp = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.BloodPressure);
-                if (str <= 0f && newOrganDamage == 0f && bp <= 120f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) >= 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) >= 0f
-                    && dT >= 0f
-                    && !SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.KidneyDamage))
-                {
-                    return true;
-                }
-
-                ExecuteKidneyDamageActive(affID, str, newOrganDamage, bp, dT);
-                return true;
-            }
-
-            case BuiltinConstKind.LiverDamage:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-
-                float str = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.LiverDamage);
-                float newOrganDamage = GetFloatStatFast(NTStats.BuiltinFloatSlot.NewOrganDamage);
-                if (str <= 0f && newOrganDamage == 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) >= 0f
-                    && GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) >= 0f
-                    && dT >= 0f
-                    && !SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.LiverDamage))
-                {
-                    return true;
-                }
-
-                ExecuteLiverDamageActive(affID, str, newOrganDamage, dT);
-                return true;
-            }
-
-            case BuiltinConstKind.GiveIn:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-
-                bool needsGiveIn = HasSymptomFast(NTPerfCache.WellKnownSymptoms.Unconsciousness, "unconsciousness")
-                    || SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Unconsciousness) > 0f
-                    || SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.SpinalCordInjury) > 0f;
-
-                if (needsGiveIn || SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.GiveIn))
-                {
-                    SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.GiveIn, affID, needsGiveIn ? 2f : 0f);
-                }
-                return true;
-            }
-
-            case BuiltinConstKind.LockedHands:
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                ExecuteLockedHandsFast(human, gGen, gen, affID);
-                return true;
-
-            case BuiltinConstKind.Neurotrauma:
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-                ExecuteNeurotraumaFast(gSnap, gGen, gen, affID, dT);
-                return true;
-
-            case BuiltinConstKind.Slowdown:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-
-                float slowdown = GetFloatStatFast(NTStats.BuiltinFloatSlot.Slowdown);
-                int slowdownSlot = NTPerfCache.WellKnownSlots.Slowdown;
-                if ((uint)slowdownSlot < (uint)gGen.Length && gGen[slowdownSlot] == gen)
-                {
-                    Affliction? existingSlowdown = gSnap[slowdownSlot];
-                    if (existingSlowdown == null
-                        || existingSlowdown.Strength != slowdown
-                        || existingSlowdown.Prefab.Duration != 0f
-                        || charHealth.MaxVitality != 100f)
-                    {
-                        SetGlobalAfflictionFast(slowdownSlot, affID, slowdown);
-                    }
-                }
-                else if (slowdown > 0f)
-                {
-                    SetGlobalAfflictionFast(slowdownSlot, affID, slowdown);
-                }
-                return true;
-            }
-
-            case BuiltinConstKind.Stun:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-
-                if (SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.SpinalCordInjury) > 0f
-                    || SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Anesthesia) > 15f
-                    || HasSymptomFast(NTPerfCache.WellKnownSymptoms.Unconsciousness, "unconsciousness"))
-                {
-                    float val = Math.Max(5f, SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Stun));
-                    SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Stun, affID, val);
-                    human.Stun = val;
-                }
-                return true;
-            }
-
-            case BuiltinConstKind.BurnManager:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || !aff.LimbSpecific) return false;
-
-                bool hasBurn = SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.Burn);
-                bool hasFirst = SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.FirstDegreeBurn);
-                bool hasSecond = SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.SecondDegreeBurn);
-                bool hasThird = SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.ThirdDegreeBurn);
-                if (hasBurn || hasFirst || hasSecond || hasThird)
-                {
-                    ExecuteBurnManagerActive(limb, hasBurn, hasFirst, hasSecond, hasThird);
-                }
-                return true;
-            }
-
-            case BuiltinConstKind.BloodPressure:
-                if (aff.Delay != 0 || aff.DefaultStrength != 100f || aff.LimbSpecific) return false;
-                ExecuteBloodPressureFast(charHealth, gSnap, gGen, gen, affID);
-                return true;
-
-            case BuiltinConstKind.Hypoxemia:
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-                if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return true;
-                ExecuteHypoxemiaFast(gSnap, gGen, gen, affID, dT);
-                return true;
-
-            case BuiltinConstKind.Immunity:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 100f || aff.LimbSpecific) return false;
-
-                int immSlot = NTPerfCache.WellKnownSlots.Immunity;
-                if ((uint)immSlot < (uint)gGen.Length && gGen[immSlot] == gen)
-                {
-                    Affliction? immAff = gSnap[immSlot];
-                    if (immAff != null && immAff.Strength == 100f && dT >= 0f)
-                    {
-                        return true;
-                    }
-                }
-
-                ExecuteImmunitySlow(human, charHealth, affID, dT);
-                return true;
-            }
-
-            case BuiltinConstKind.OnWheelchair:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-
-                Item? outerWear = GetOuterWearInCycleFast(human);
-                bool keep = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Unconsciousness) <= 0f
-                    && (HasSymptomFast(NTPerfCache.WellKnownSymptoms.OnWheelchair, "onwheelchair")
-                        || (outerWear != null && outerWear.Prefab.Identifier == NTAfflictionsToAdd.NtWheelchairId));
-
-                if (keep || SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.OnWheelchair))
-                {
-                    SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.OnWheelchair, affID, keep ? 2f : 0f);
-                }
-
-                if (!keep)
-                {
-                    SetSymptomFalseFast(NTPerfCache.WellKnownSymptoms.OnWheelchair, affID);
-                }
-                else
-                {
-                    ExecuteOnWheelchairActive(charHealth);
-                }
-                return true;
-            }
-
-            case BuiltinConstKind.ForceProne:
-            {
-                if (aff.Delay != 0 || aff.DefaultStrength != 0f || aff.LimbSpecific) return false;
-
-                bool keep = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Unconsciousness) <= 0f
-                    && !human.IsClimbing
-                    && !GetBoolStatFast(NTStats.BuiltinBoolSlot.Wheelchaired)
-                    && (HasSymptomFast(NTPerfCache.WellKnownSymptoms.ForceProne, "forceprone")
-                        || (GetBoolStatFast(NTStats.BuiltinBoolSlot.LockLeftLeg) && GetBoolStatFast(NTStats.BuiltinBoolSlot.LockRightLeg)));
-
-                if (keep || SnapPresent(gGen, gen, NTPerfCache.WellKnownSlots.ForceProne))
-                {
-                    SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.ForceProne, affID, keep ? 2f : 0f);
-                }
-                return true;
-            }
-
-            default:
-                return false;
+            ExecuteIncreasedHeartrateFast(charHealth, gSnap, gGen, gen, affID, dT);
+            return true;
         }
+
+        if (kind == BuiltinConstKind.BloodPressure)
+        {
+            ExecuteBloodPressureFast(charHealth, gSnap, gGen, gen, affID);
+            return true;
+        }
+
+        if (kind == BuiltinConstKind.Immunity)
+        {
+            int immSlot = NTPerfCache.WellKnownSlots.Immunity;
+            if ((uint)immSlot < (uint)gGen.Length && gGen[immSlot] == gen)
+            {
+                Affliction? immAff = gSnap[immSlot];
+                if (immAff != null && immAff.Strength == 100f && dT >= 0f)
+                {
+                    return true;
+                }
+            }
+
+            ExecuteImmunitySlow(human, charHealth, affID, dT);
+            return true;
+        }
+
+        return ExecuteBuiltinConstBody(kind, human, charHealth, gSnap, gGen, gen, affID, limb, dT);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
@@ -3898,6 +3694,18 @@ public partial class NTHuman
             }
         }
 
+        ExecuteIncreasedHeartrateBody(charHealth, gSnap, gGen, gen, affID, dT);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ExecuteIncreasedHeartrateBody(
+        CharacterHealth charHealth,
+        Affliction?[] gSnap,
+        uint[] gGen,
+        uint gen,
+        string affID,
+        float dT)
+    {
         if ((snapHotGroupMask & (uint)NTPerfCache.HotGroupBits.IncreasedHeartrateInputs) == 0u
             && GetFloatStatFast(NTStats.BuiltinFloatSlot.BloodAmount) >= 60f
             && SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.BloodPressure) >= 81f)
@@ -4393,8 +4201,19 @@ public partial class NTHuman
             gen = cycleGen;
         }
 
+        ExecuteBloodPressureBody(gSnap, gGen, gen, affID);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ExecuteBloodPressureBody(
+        Affliction?[] gSnap,
+        uint[] gGen,
+        uint gen,
+        string affID)
+    {
         if (GetBoolStatFast(NTStats.BuiltinBoolSlot.Stasis)) return;
 
+        int bpSlot = NTPerfCache.WellKnownSlots.BloodPressure;
         float str = SnapGlobalStrength(gSnap, gGen, gen, bpSlot);
         float bloodAmount = GetFloatStatFast(NTStats.BuiltinFloatSlot.BloodAmount);
         bool hasTags = this.Tags.Tags.Count > 0;
@@ -4636,7 +4455,14 @@ public partial class NTHuman
             EnsureSnapshotSynced(charHealth);
         }
 
-        float str = SnapGlobalStrengthOrDefault(globalSnap, globalSnapGen, cycleGen, immSlot, -1f);
+        ExecuteImmunityBody(human, globalSnap, globalSnapGen, cycleGen, affID, dT);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExecuteImmunityBody(Character human, Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
+    {
+        int immSlot = NTPerfCache.WellKnownSlots.Immunity;
+        float str = SnapGlobalStrengthOrDefault(gSnap, gGen, gen, immSlot, -1f);
         if (str == 100f && dT >= 0f)
         {
             return;

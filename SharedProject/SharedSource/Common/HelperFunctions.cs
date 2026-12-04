@@ -1596,7 +1596,11 @@ namespace Neurotrauma
             float appliedStrength;
             if (!activeHuman.HasAnyResistanceAffliction && resistance == 0f)
             {
-                appliedStrength = strength;
+                appliedStrength = strength * 100f / 100f;
+                if (!allowStacking)
+                {
+                    appliedStrength = NormalizeFloat(appliedStrength);
+                }
             }
             else
             {
@@ -2138,7 +2142,7 @@ namespace Neurotrauma
                 }
                 else if (charHealth.MaxVitality == 100f && normalizedStrength > 0f)
                 {
-                    float expected = Math.Clamp(normalizedStrength, 0f, prefab.MaxStrength);
+                    float expected = Math.Clamp(NormalizeFloat(normalizedStrength * 100f / 100f), 0f, prefab.MaxStrength);
                     if (existing.Strength == expected && (ReferenceEquals(resolvedAggressor, target) || ReferenceEquals(existing.Source, resolvedAggressor)))
                     {
                         return;
@@ -2315,7 +2319,7 @@ namespace Neurotrauma
                 }
                 else if (charHealth.MaxVitality == 100f && normalizedStrength > 0f)
                 {
-                    float expected = Math.Clamp(normalizedStrength, 0f, Prefab.MaxStrength);
+                    float expected = Math.Clamp(NormalizeFloat(normalizedStrength * 100f / 100f), 0f, Prefab.MaxStrength);
                     if (existing.Strength == expected && (Aggressor == null || ReferenceEquals(Aggressor, Target) || ReferenceEquals(existing.Source, Aggressor)))
                     {
                         return;
