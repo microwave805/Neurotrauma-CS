@@ -26,7 +26,7 @@ public class NTHumanUpdate
 
     private static void RefreshIntervals()
     {
-        UpdateIntervalHigh = (int)Math.Round(NTConfig.Get("NT_UpdateInterval_High", 120f));
+        UpdateIntervalHigh = (int)Math.Round(NTConfig.Hot.UpdateIntervalHigh);
         UpdateIntervalMedium = UpdateIntervalHigh * 2;
         UpdateIntervalLow = UpdateIntervalHigh * 3;
         UpdateIntervalMonster = UpdateIntervalHigh * 3;
@@ -79,7 +79,8 @@ public class NTHumanUpdate
 
         if (UpdatePriorities.Count == 0) return;
 
-        if (!NTConfig.Get("NT_Calculations", true)) return; // Check the config.
+        NTConfig.RefreshHotCache();
+        if (!NTConfig.Hot.Calculations) return; // Check the config.
 
         NTPerfCache.EnsurePrefabCollectionFresh();
 

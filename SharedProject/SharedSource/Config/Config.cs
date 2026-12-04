@@ -47,6 +47,137 @@ namespace Neurotrauma
         public static Dictionary<string, ConfigEntry> Entries = new Dictionary<string, ConfigEntry>();
         public static List<ConfigExpansion> Expansions = new List<ConfigExpansion>();
 
+        private static int hotBoundEntriesCount = -1;
+        private static bool hotEntriesBound;
+
+        private static ConfigEntry? entryCalculations;
+        private static ConfigEntry? entryDebugMode;
+        private static ConfigEntry? entryUpdateIntervalHigh;
+        private static ConfigEntry? entryOrganDamageGain;
+        private static ConfigEntry? entryNeurotraumaGain;
+        private static ConfigEntry? entryFibrillationSpeed;
+        private static ConfigEntry? entrySepsisRate;
+        private static ConfigEntry? entryInfectionRate;
+        private static ConfigEntry? entryGangreneSpeed;
+        private static ConfigEntry? entryHeartAttackChance;
+        private static ConfigEntry? entryStrokeChance;
+        private static ConfigEntry? entryFracturesRemoveCasts;
+        private static ConfigEntry? entryFractureChance;
+        private static ConfigEntry? entryPneumothoraxChance;
+        private static ConfigEntry? entryTamponadeChance;
+        private static ConfigEntry? entryTraumaticAmputationChance;
+        private static ConfigEntry? entryDislocationChance;
+        private static ConfigEntry? entryFallDamage;
+        private static ConfigEntry? entryFallDamageCeiling;
+        private static ConfigEntry? entryFallDamageSeriousInjuryChance;
+        private static ConfigEntry? entrySurgeryTableHealsMore;
+        private static ConfigEntry? entryDoExtraMatriarchHealing;
+
+        internal static class Hot
+        {
+            public static bool Calculations = true;
+            public static bool DebugMode = false;
+            public static float UpdateIntervalHigh = 120f;
+            public static float OrganDamageGain = 1f;
+            public static int OrganDamageGainInt = 1;
+            public static float NeurotraumaGain = 1f;
+            public static float FibrillationSpeed = 1f;
+            public static float SepsisRate = 1f;
+            public static float InfectionRate = 1f;
+            public static float GangreneSpeed = 1f;
+            public static float HeartAttackChance = 1f;
+            public static float StrokeChance = 1f;
+            public static bool FracturesRemoveCasts = true;
+            public static float FractureChance = 1f;
+            public static float PneumothoraxChance = 1f;
+            public static float TamponadeChance = 1f;
+            public static float TraumaticAmputationChance = 1f;
+            public static float DislocationChance = 1f;
+            public static float FallDamage = 1f;
+            public static float FallDamageCeiling = 1f;
+            public static float FallDamageSeriousInjuryChance = 1f;
+            public static bool SurgeryTableHealsMore = false;
+            public static bool DoExtraMatriarchHealing = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool ReadHotBool(ConfigEntry? entry, bool defaultValue)
+            => entry?.Value is bool b ? b : defaultValue;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static float ReadHotFloat(ConfigEntry? entry, float defaultValue)
+            => entry?.Value is float f ? f : defaultValue;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadHotInt(ConfigEntry? entry, int defaultValue)
+        {
+            object? value = entry?.Value;
+            if (value is int i) return i;
+            if (value is float f) return (int)f;
+            return defaultValue;
+        }
+
+        internal static void RefreshHotCache()
+        {
+            RefreshHotCache(rebindEntries: false);
+        }
+
+        private static void RefreshHotCache(bool rebindEntries)
+        {
+            if (rebindEntries || !hotEntriesBound || Entries.Count != hotBoundEntriesCount)
+            {
+                Entries.TryGetValue("NT_Calculations", out entryCalculations);
+                Entries.TryGetValue("NT_DEBUG_MODE", out entryDebugMode);
+                Entries.TryGetValue("NT_UpdateInterval_High", out entryUpdateIntervalHigh);
+                Entries.TryGetValue("NT_organDamageGain", out entryOrganDamageGain);
+                Entries.TryGetValue("NT_neurotraumaGain", out entryNeurotraumaGain);
+                Entries.TryGetValue("NT_fibrillationSpeed", out entryFibrillationSpeed);
+                Entries.TryGetValue("NT_SepsisRate", out entrySepsisRate);
+                Entries.TryGetValue("NT_infectionRate", out entryInfectionRate);
+                Entries.TryGetValue("NT_gangrenespeed", out entryGangreneSpeed);
+                Entries.TryGetValue("NT_heartattackChance", out entryHeartAttackChance);
+                Entries.TryGetValue("NT_strokeChance", out entryStrokeChance);
+                Entries.TryGetValue("NT_fracturesRemoveCasts", out entryFracturesRemoveCasts);
+                Entries.TryGetValue("NT_fractureChance", out entryFractureChance);
+                Entries.TryGetValue("NT_pneumothoraxChance", out entryPneumothoraxChance);
+                Entries.TryGetValue("NT_tamponadeChance", out entryTamponadeChance);
+                Entries.TryGetValue("NT_traumaticAmputationChance", out entryTraumaticAmputationChance);
+                Entries.TryGetValue("NT_dislocationChance", out entryDislocationChance);
+                Entries.TryGetValue("NT_falldamage", out entryFallDamage);
+                Entries.TryGetValue("NT_falldamageCeiling", out entryFallDamageCeiling);
+                Entries.TryGetValue("NT_falldamageSeriousInjuryChance", out entryFallDamageSeriousInjuryChance);
+                Entries.TryGetValue("NT_SurgeryTableHealsMore", out entrySurgeryTableHealsMore);
+                Entries.TryGetValue("NT_DoExtraMatriarchHealing", out entryDoExtraMatriarchHealing);
+
+                hotBoundEntriesCount = Entries.Count;
+                hotEntriesBound = true;
+            }
+
+            Hot.Calculations = ReadHotBool(entryCalculations, true);
+            Hot.DebugMode = ReadHotBool(entryDebugMode, false);
+            Hot.UpdateIntervalHigh = ReadHotFloat(entryUpdateIntervalHigh, 120f);
+            Hot.OrganDamageGain = ReadHotFloat(entryOrganDamageGain, 1f);
+            Hot.OrganDamageGainInt = ReadHotInt(entryOrganDamageGain, 1);
+            Hot.NeurotraumaGain = ReadHotFloat(entryNeurotraumaGain, 1f);
+            Hot.FibrillationSpeed = ReadHotFloat(entryFibrillationSpeed, 1f);
+            Hot.SepsisRate = ReadHotFloat(entrySepsisRate, 1f);
+            Hot.InfectionRate = ReadHotFloat(entryInfectionRate, 1f);
+            Hot.GangreneSpeed = ReadHotFloat(entryGangreneSpeed, 1f);
+            Hot.HeartAttackChance = ReadHotFloat(entryHeartAttackChance, 1f);
+            Hot.StrokeChance = ReadHotFloat(entryStrokeChance, 1f);
+            Hot.FracturesRemoveCasts = ReadHotBool(entryFracturesRemoveCasts, true);
+            Hot.FractureChance = ReadHotFloat(entryFractureChance, 1f);
+            Hot.PneumothoraxChance = ReadHotFloat(entryPneumothoraxChance, 1f);
+            Hot.TamponadeChance = ReadHotFloat(entryTamponadeChance, 1f);
+            Hot.TraumaticAmputationChance = ReadHotFloat(entryTraumaticAmputationChance, 1f);
+            Hot.DislocationChance = ReadHotFloat(entryDislocationChance, 1f);
+            Hot.FallDamage = ReadHotFloat(entryFallDamage, 1f);
+            Hot.FallDamageCeiling = ReadHotFloat(entryFallDamageCeiling, 1f);
+            Hot.FallDamageSeriousInjuryChance = ReadHotFloat(entryFallDamageSeriousInjuryChance, 1f);
+            Hot.SurgeryTableHealsMore = ReadHotBool(entrySurgeryTableHealsMore, false);
+            Hot.DoExtraMatriarchHealing = ReadHotBool(entryDoExtraMatriarchHealing, false);
+        }
+
         private static ConfigEntryType StringToConfigEntry(string Type)
         {
             switch (Type)
@@ -169,6 +300,7 @@ namespace Neurotrauma
             }
 
             Expansions.Add(LuaExpansion);
+            RefreshHotCache(rebindEntries: true);
         }
 
         public static void AddConfigOptions(ConfigExpansion Expansion)
@@ -183,6 +315,7 @@ namespace Neurotrauma
                 entry.Expansion = Expansion.Name;
                 Entries[kvp.Key] = entry;
             }
+            RefreshHotCache(rebindEntries: true);
         }
 
         // This was used twice before, now its a helper. Convert the values from a stored config preset into usable types.
@@ -239,6 +372,8 @@ namespace Neurotrauma
                         ConvertJsonValues(entry, kvp.Value);
                     }
                 }
+
+                RefreshHotCache();
             }
             catch (Exception ex)
             {
@@ -310,6 +445,8 @@ namespace Neurotrauma
 
                 entry.Value = entry.Default;
             }
+
+            RefreshHotCache();
         }
 
         // GO MY GETS!!!!!!!!
@@ -417,9 +554,10 @@ namespace Neurotrauma
 
         public static void Set(string key, object value)
         {
-            if (Entries.ContainsKey(key))
+            if (Entries.TryGetValue(key, out ConfigEntry? entry))
             {
-                Entries[key].Value = value;
+                entry.Value = value;
+                RefreshHotCache();
             }
         }
     }

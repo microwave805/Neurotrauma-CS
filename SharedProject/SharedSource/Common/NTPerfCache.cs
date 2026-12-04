@@ -141,6 +141,120 @@ internal static class NTPerfCache
         get => allSlotEpoch;
     }
 
+    internal static class WellKnownSlots
+    {
+        private static int syncedEpoch = -1;
+        private static int syncedPrefabsCount = -1;
+
+        public static int AfThiamine = -1;
+        public static int Sepsis = -1;
+        public static int Hypoxemia = -1;
+        public static int RadiationSickness = -1;
+        public static int LiverDamage = -1;
+        public static int AfStreptokinase = -1;
+        public static int Bloodloss = -1;
+        public static int Stasis = -1;
+        public static int Analgesia = -1;
+        public static int Anesthesia = -1;
+        public static int Drunk = -1;
+        public static int OpiateWithdrawal = -1;
+        public static int ChemWithdrawal = -1;
+        public static int AlcoholWithdrawal = -1;
+        public static int Fibrillation = -1;
+        public static int CardiacArrest = -1;
+        public static int LungDamage = -1;
+        public static int LungRemoved = -1;
+        public static int ForceProne = -1;
+        public static int SpinalCordInjury = -1;
+        public static int Vomiting = -1;
+        public static int NauseaNt = -1;
+        public static int OpiateOverdose = -1;
+        public static int AfAdrenaline = -1;
+        public static int StimulatedBoneGrowth = -1;
+        public static int Burn = -1;
+        public static int Bandaged = -1;
+        public static int BandagedDirty = -1;
+        public static int Dislocation = -1;
+        public static int PlasterCast = -1;
+        public static int FracturedExtremity = -1;
+        public static int FracturedSkull = -1;
+        public static int FracturedRibs = -1;
+        public static int TAmputation = -1;
+        public static int SAmputation = -1;
+        public static int ThAmputation = -1;
+        public static int ShAmputation = -1;
+        public static int Stun = -1;
+        public static int Slowdown = -1;
+        public static int Unconsciousness = -1;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void EnsureFresh()
+        {
+            if (syncedEpoch == allSlotEpoch)
+            {
+                return;
+            }
+
+            Rebuild();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Rebuild()
+        {
+            EnsurePrefabCollectionFresh();
+
+            AfThiamine = ResolveSlot("afthiamine");
+            Sepsis = ResolveSlot("sepsis");
+            Hypoxemia = ResolveSlot("hypoxemia");
+            RadiationSickness = ResolveSlot("radiationsickness");
+            LiverDamage = ResolveSlot("liverdamage");
+            AfStreptokinase = ResolveSlot("afstreptokinase");
+            Bloodloss = ResolveSlot("bloodloss");
+            Stasis = ResolveSlot("stasis");
+            Analgesia = ResolveSlot("analgesia");
+            Anesthesia = ResolveSlot("anesthesia");
+            Drunk = ResolveSlot("drunk");
+            OpiateWithdrawal = ResolveSlot("opiatewithdrawal");
+            ChemWithdrawal = ResolveSlot("chemwithdrawal");
+            AlcoholWithdrawal = ResolveSlot("alcoholwithdrawal");
+            Fibrillation = ResolveSlot("fibrillation");
+            CardiacArrest = ResolveSlot("cardiacarrest");
+            LungDamage = ResolveSlot("lungdamage");
+            LungRemoved = ResolveSlot("lungremoved");
+            ForceProne = ResolveSlot("forceprone");
+            SpinalCordInjury = ResolveSlot("spinalcordinjury");
+            Vomiting = ResolveSlot("vomiting");
+            NauseaNt = ResolveSlot("nausea_nt");
+            OpiateOverdose = ResolveSlot("opiateoverdose");
+            AfAdrenaline = ResolveSlot("afadrenaline");
+            StimulatedBoneGrowth = ResolveSlot("stimulatedbonegrowth");
+            Burn = ResolveSlot("burn");
+            Bandaged = ResolveSlot("bandaged");
+            BandagedDirty = ResolveSlot("bandageddirty");
+            Dislocation = ResolveSlot("dislocation");
+            PlasterCast = ResolveSlot("plastercast");
+            FracturedExtremity = ResolveSlot("fracturedextremity");
+            FracturedSkull = ResolveSlot("fracturedskull");
+            FracturedRibs = ResolveSlot("fracturedribs");
+            TAmputation = ResolveSlot("t_amputation");
+            SAmputation = ResolveSlot("s_amputation");
+            ThAmputation = ResolveSlot("th_amputation");
+            ShAmputation = ResolveSlot("sh_amputation");
+            Stun = ResolveSlot("stun");
+            Slowdown = ResolveSlot("slowdown");
+            Unconsciousness = ResolveSlot("unconsciousness");
+
+            syncedEpoch = allSlotEpoch;
+            syncedPrefabsCount = AfflictionPrefab.Prefabs.prefabs.Count;
+        }
+
+        private static int ResolveSlot(string id)
+        {
+            AfflictionPrefab? prefab = GetAfflictionPrefab(id);
+            return prefab != null ? GetAllPrefabSlotId(prefab) : -1;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int GetAllPrefabSlotId(AfflictionPrefab prefab)
     {

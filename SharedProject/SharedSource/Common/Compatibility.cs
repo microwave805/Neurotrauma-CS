@@ -137,9 +137,9 @@ namespace Neurotrauma
         public static void MultiplySpeed(NTHuman Character, double Multiplier) // Im not gonna lie, I have no clue where this is used at.
         {
             if (Character == null) return;
-            if (CharacterSpeedMultipliers.ContainsKey(Character))
+            if (CharacterSpeedMultipliers.TryGetValue(Character, out double current))
             {
-                CharacterSpeedMultipliers[Character] *= Multiplier;
+                CharacterSpeedMultipliers[Character] = current * Multiplier;
                 return;
             }
             CharacterSpeedMultipliers[Character] = Multiplier;
@@ -156,9 +156,9 @@ namespace Neurotrauma
                 return;
             }
 
-            if (CharacterSpeedMultipliers.ContainsKey(Human))
+            if (CharacterSpeedMultipliers.TryGetValue(Human, out double current))
             {
-                CharacterSpeedMultipliers[Human] *= Multiplier;
+                CharacterSpeedMultipliers[Human] = current * Multiplier;
                 return;
             }
             CharacterSpeedMultipliers[Human] = Multiplier;
@@ -167,9 +167,9 @@ namespace Neurotrauma
         public static void DivideSpeed(NTHuman Character, double Multiplier)
         {
             if (Character == null) return;
-            if (CharacterSpeedMultipliers.ContainsKey(Character))
+            if (CharacterSpeedMultipliers.TryGetValue(Character, out double current))
             {
-                CharacterSpeedMultipliers[Character] /= Multiplier;
+                CharacterSpeedMultipliers[Character] = current / Multiplier;
                 return;
             }
             CharacterSpeedMultipliers[Character] = Multiplier;
@@ -186,9 +186,9 @@ namespace Neurotrauma
                 return;
             }
 
-            if (CharacterSpeedMultipliers.ContainsKey(Human))
+            if (CharacterSpeedMultipliers.TryGetValue(Human, out double current))
             {
-                CharacterSpeedMultipliers[Human] /= Multiplier;
+                CharacterSpeedMultipliers[Human] = current / Multiplier;
                 return;
             }
             CharacterSpeedMultipliers[Human] = Multiplier;
@@ -196,14 +196,16 @@ namespace Neurotrauma
 
         public static double GetSpeed(NTHuman Character)
         {
-            if (Character == null) return 1;
-            return (CharacterSpeedMultipliers.ContainsKey(Character)) ? CharacterSpeedMultipliers[Character] : 1; // W C# moment
+            if (Character == null || CharacterSpeedMultipliers.Count == 0) return 1;
+            return CharacterSpeedMultipliers.TryGetValue(Character, out double speed) ? speed : 1;
         }
 
         public static double GetSpeed(Character Char)
         {
-            if (Char == null) return 1;
-            NTHuman? Human = NTHuman.getNTHumanFromCharacter(Char);
+            if (Char == null || CharacterSpeedMultipliers.Count == 0) return 1;
+            NTHuman? Human = NTHuman.TryGetActiveCycle(Char, out NTHuman? activeHuman)
+                ? activeHuman
+                : NTHuman.getNTHumanFromCharacter(Char);
 
             if (Human == null)
             {
@@ -211,8 +213,7 @@ namespace Neurotrauma
                 return 1;
             }
 
-
-            return (CharacterSpeedMultipliers.ContainsKey(Human)) ? CharacterSpeedMultipliers[Human] : 1; // W C# moment
+            return CharacterSpeedMultipliers.TryGetValue(Human, out double speed) ? speed : 1;
         }
 
         public static void SetSpeed(NTHuman Character, double Amount)
@@ -379,26 +380,27 @@ namespace Neurotrauma
 
         public static float GetMultiplier(NTHuman? Character, string MultiplierIdentifier)
         {
-            if (Character == null) return 1;
+            if (Character == null) return 1f;
             NTHuman.CharacterTags Tags = Character.Tags;
-            if (!Tags.HasTag("mult", MultiplierIdentifier)) return 1;
+            if (Tags.Tags.Count == 0) return 1f;
             return Tags.GetTag("mult", MultiplierIdentifier);
         }
 
         public static float GetMultiplier(Character? Char, string MultiplierIdentifier)
         {
-            if (Char == null) return 1;
-            NTHuman? Human = NTHuman.getNTHumanFromCharacter(Char);
+            if (Char == null) return 1f;
+            NTHuman? Human = NTHuman.TryGetActiveCycle(Char, out NTHuman? activeHuman)
+                ? activeHuman
+                : NTHuman.getNTHumanFromCharacter(Char);
 
             if (Human == null)
             {
                 HF.PrintError($"Trying to get the multiplier {MultiplierIdentifier} from an unknwon NTHuman : {Char.Name}");
-                return 1;
+                return 1f;
             }
 
-
             NTHuman.CharacterTags Tags = Human.Tags;
-            if (!Tags.HasTag("mult", MultiplierIdentifier)) return 1;
+            if (Tags.Tags.Count == 0) return 1f;
             return Tags.GetTag("mult", MultiplierIdentifier);
         }
 
@@ -430,19 +432,23 @@ namespace Neurotrauma
 
         public static void TickCharacterTags(NTHuman? Character) // Previously "TickCharacter", however due to changes with code this is a different function now.
         {
-            if (Character == null) return;
-            List<string> TagsToRemove = new();
+            if (Character == null || Character.Tags.Tags.Count == 0) return;
+            List<string>? TagsToRemove = null;
             foreach (KeyValuePair<string, float> Pair in Character.Tags.Tags)
             {
                 string Tag = Pair.Key;
                 if (Tag.StartsWith("mult"))
                 {
+                    TagsToRemove ??= new List<string>();
                     TagsToRemove.Add(Tag);
                 }
             }
-            foreach (string Tag in TagsToRemove)
+            if (TagsToRemove != null)
             {
-                Character.Tags.Tags.Remove(Tag);
+                for (int i = 0; i < TagsToRemove.Count; i++)
+                {
+                    Character.Tags.Tags.Remove(TagsToRemove[i]);
+                }
             }
         }
     }

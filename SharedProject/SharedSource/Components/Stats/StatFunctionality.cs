@@ -123,6 +123,207 @@ public partial class NTStats
 
     public static Dictionary<string, NTStat> StatRegistry = new Dictionary<string, NTStat>();
 
+    internal static class BuiltinBoolSlot
+    {
+        public const int Stasis = 0;
+        public const int Sedated = 1;
+        public const int LockLeftArm = 2;
+        public const int LockRightArm = 3;
+        public const int LockLeftLeg = 4;
+        public const int LockRightLeg = 5;
+        public const int ForceProne = 6;
+        public const int Wheelchaired = 7;
+        public const int Count = 8;
+    }
+
+    internal static class BuiltinFloatSlot
+    {
+        public const int HealingRate = 0;
+        public const int SpecificOrganDamageHealMultiplier = 1;
+        public const int NewOrganDamage = 2;
+        public const int ClottingRate = 3;
+        public const int BloodAmount = 4;
+        public const int Withdrawal = 5;
+        public const int AvailableOxygen = 6;
+        public const int SpeedMultiplier = 7;
+        public const int Slowdown = 8;
+        public const int BonegrowthCount = 9;
+        public const int BurnDamage = 10;
+        public const int Count = 11;
+    }
+
+    internal static readonly string[] BuiltinBoolNames =
+    {
+        "stasis",
+        "sedated",
+        "lockleftarm",
+        "lockrightarm",
+        "lockleftleg",
+        "lockrightleg",
+        "forceprone",
+        "wheelchaired",
+    };
+
+    internal static readonly string[] BuiltinFloatNames =
+    {
+        "healingrate",
+        "specificOrganDamageHealMultiplier",
+        "neworgandamage",
+        "clottingrate",
+        "bloodamount",
+        "withdrawal",
+        "availableoxygen",
+        "speedmultiplier",
+        "slowdown",
+        "bonegrowthCount",
+        "burndamage",
+    };
+
+    internal readonly struct BoolStatPlanEntry
+    {
+        public readonly string Name;
+        public readonly int BuiltinSlot;
+        public readonly Func<NTHuman, float, bool>? UpdateFn;
+        public readonly bool DefaultVal;
+
+        public BoolStatPlanEntry(string name, int builtinSlot, Func<NTHuman, float, bool>? updateFn, bool defaultVal)
+        {
+            Name = name;
+            BuiltinSlot = builtinSlot;
+            UpdateFn = updateFn;
+            DefaultVal = defaultVal;
+        }
+    }
+
+    internal readonly struct FloatStatPlanEntry
+    {
+        public readonly string Name;
+        public readonly int BuiltinSlot;
+        public readonly Func<NTHuman, float, float>? UpdateFn;
+        public readonly float DefaultVal;
+
+        public FloatStatPlanEntry(string name, int builtinSlot, Func<NTHuman, float, float>? updateFn, float defaultVal)
+        {
+            Name = name;
+            BuiltinSlot = builtinSlot;
+            UpdateFn = updateFn;
+            DefaultVal = defaultVal;
+        }
+    }
+
+    internal sealed class StatUpdatePlan
+    {
+        public readonly BoolStatPlanEntry[] BoolStats;
+        public readonly FloatStatPlanEntry[] FloatStats;
+        public readonly int KeysVersion;
+
+        public StatUpdatePlan(BoolStatPlanEntry[] boolStats, FloatStatPlanEntry[] floatStats, int keysVersion)
+        {
+            BoolStats = boolStats;
+            FloatStats = floatStats;
+            KeysVersion = keysVersion;
+        }
+    }
+
+    private static int statRegistryVersion = 1;
+    private static int statRegistryKeysVersion = 1;
+    private static int builtPlanVersion = -1;
+    private static int builtPlanRegistryCount = -1;
+    private static StatUpdatePlan? cachedPlan;
+
+    internal static int StatRegistryVersion => statRegistryVersion;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetBuiltinBoolSlot(string statId) => statId switch
+    {
+        "stasis" => BuiltinBoolSlot.Stasis,
+        "sedated" => BuiltinBoolSlot.Sedated,
+        "lockleftarm" => BuiltinBoolSlot.LockLeftArm,
+        "lockrightarm" => BuiltinBoolSlot.LockRightArm,
+        "lockleftleg" => BuiltinBoolSlot.LockLeftLeg,
+        "lockrightleg" => BuiltinBoolSlot.LockRightLeg,
+        "forceprone" => BuiltinBoolSlot.ForceProne,
+        "wheelchaired" => BuiltinBoolSlot.Wheelchaired,
+        _ => -1
+    };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetBuiltinFloatSlot(string statId) => statId switch
+    {
+        "healingrate" => BuiltinFloatSlot.HealingRate,
+        "specificOrganDamageHealMultiplier" => BuiltinFloatSlot.SpecificOrganDamageHealMultiplier,
+        "neworgandamage" => BuiltinFloatSlot.NewOrganDamage,
+        "clottingrate" => BuiltinFloatSlot.ClottingRate,
+        "bloodamount" => BuiltinFloatSlot.BloodAmount,
+        "withdrawal" => BuiltinFloatSlot.Withdrawal,
+        "availableoxygen" => BuiltinFloatSlot.AvailableOxygen,
+        "speedmultiplier" => BuiltinFloatSlot.SpeedMultiplier,
+        "slowdown" => BuiltinFloatSlot.Slowdown,
+        "bonegrowthCount" => BuiltinFloatSlot.BonegrowthCount,
+        "burndamage" => BuiltinFloatSlot.BurnDamage,
+        _ => -1
+    };
+
+    internal static void NotifyRegistryChanged(bool keysChanged)
+    {
+        statRegistryVersion++;
+        if (keysChanged)
+        {
+            statRegistryKeysVersion++;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static StatUpdatePlan GetUpdatePlan()
+    {
+        StatUpdatePlan? plan = cachedPlan;
+        if (plan != null
+            && builtPlanVersion == statRegistryVersion
+            && builtPlanRegistryCount == StatRegistry.Count)
+        {
+            return plan;
+        }
+
+        return RebuildUpdatePlan();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static StatUpdatePlan RebuildUpdatePlan()
+    {
+        if (builtPlanRegistryCount >= 0 && builtPlanRegistryCount != StatRegistry.Count)
+        {
+            statRegistryKeysVersion++;
+        }
+
+        var boolList = new List<BoolStatPlanEntry>(BuiltinBoolSlot.Count);
+        var floatList = new List<FloatStatPlanEntry>(BuiltinFloatSlot.Count);
+
+        foreach (KeyValuePair<string, NTStat> kvp in StatRegistry)
+        {
+            string name = kvp.Key;
+            NTStat stat = kvp.Value;
+
+            if (stat is NTStatBool boolStat)
+            {
+                boolList.Add(new BoolStatPlanEntry(name, GetBuiltinBoolSlot(name), boolStat.UpdateFunction, boolStat.DefaultValue));
+            }
+            else if (stat is NTStatFloat floatStat)
+            {
+                floatList.Add(new FloatStatPlanEntry(name, GetBuiltinFloatSlot(name), floatStat.UpdateFunction, floatStat.DefaultStrength));
+            }
+        }
+
+        var plan = new StatUpdatePlan(
+            boolList.Count > 0 ? boolList.ToArray() : Array.Empty<BoolStatPlanEntry>(),
+            floatList.Count > 0 ? floatList.ToArray() : Array.Empty<FloatStatPlanEntry>(),
+            statRegistryKeysVersion);
+
+        cachedPlan = plan;
+        builtPlanVersion = statRegistryVersion;
+        builtPlanRegistryCount = StatRegistry.Count;
+        return plan;
+    }
+
     public class NTStatLoader
     {
         public string ModID { get; private set; }
@@ -150,7 +351,7 @@ public partial class NTStats
         public bool Register(NTStat Stat)
         {
             // TODO: set debug mode to false when going public to avoid spamming console like retards
-            if (NTConfig.Get("NT_DEBUG_MODE", false))
+            if (NTConfig.Hot.DebugMode)
             {
                 HF.PrintUtility($"[{this.ModID}] Registering stat: {Stat.Name}");
             }
@@ -162,6 +363,7 @@ public partial class NTStats
             }
 
             StatRegistry.Add(Stat.Name, Stat);
+            NotifyRegistryChanged(keysChanged: true);
             return true;
         }
 
@@ -185,12 +387,12 @@ public partial class NTStats
         public bool Override(string StatName, NTStat Stat, bool RegisterInstead = false)
         {
             // TODO: set debug mode to false when going public to avoid spamming console like retards
-            if (NTConfig.Get("NT_DEBUG_MODE", false))
+            if (NTConfig.Hot.DebugMode)
             {
                 HF.PrintUtility($"[{this.ModID}] Overriding stat: {StatName}");
             }
 
-            if (!StatRegistry.ContainsKey(StatName))
+            if (!StatRegistry.TryGetValue(StatName, out NTStat? existing))
             {
                 if (RegisterInstead)
                 {
@@ -203,7 +405,9 @@ public partial class NTStats
 
             }
 
+            bool typeChanged = existing.GetType() != Stat.GetType();
             StatRegistry[StatName] = Stat;
+            NotifyRegistryChanged(keysChanged: typeChanged);
             return true;
         }
 
@@ -214,19 +418,19 @@ public partial class NTStats
         public bool Remove(string StatName)
         {
             // TODO: set debug mode to false when going public to avoid spamming console like retards
-            if (NTConfig.Get("NT_DEBUG_MODE", false))
+            if (NTConfig.Hot.DebugMode)
             {
                 HF.PrintUtility($"[{this.ModID}] Removing stat: {StatName}");
             }
 
 
-            if (!StatRegistry.ContainsKey(StatName))
+            if (!StatRegistry.Remove(StatName))
             {
                 HF.PrintError($"[{this.ModID}] Stat with ID '{StatName}' is not registered.");
                 return false;
             }
 
-            StatRegistry.Remove(StatName);
+            NotifyRegistryChanged(keysChanged: true);
             return true;
         }
 
@@ -248,11 +452,7 @@ public partial class NTStats
         /// <returns>The function associated with the stat name, or null if not found.</returns>
         public NTStat? Get(string StatName)
         {
-            if (StatRegistry.ContainsKey(StatName))
-            {
-                return StatRegistry[StatName];
-            }
-            return null;
+            return StatRegistry.TryGetValue(StatName, out NTStat? stat) ? stat : null;
         }
     }
 }

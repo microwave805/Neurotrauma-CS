@@ -11,64 +11,71 @@ public partial class NTStats
 
         l.Add(new NTStatFloat("healingrate", 0, 100, 1, (C, dt) =>
         {
-            return NTC.GetMultiplier(C.Human, "healingrate");
+            return NTC.GetMultiplier(C, "healingrate");
         }));
 
         l.Add(new NTStatFloat("specificOrganDamageHealMultiplier", 0, 100, 1, (C, dt) =>
         {
-            return NTC.GetMultiplier(C.Human, "anyspecificorgandamage") + Math.Clamp(C.GetAfflictionStrength("afthiamine"), 0, 1) * 4;
+            return NTC.GetMultiplier(C, "anyspecificorgandamage")
+                + Math.Clamp(C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AfThiamine, "afthiamine"), 0f, 1f) * 4f;
         }));
 
         l.Add(new NTStatFloat("neworgandamage", 0, 100, 1, (C,dt) =>
         {
             return (
-                C.GetAfflictionStrength("sepsis") / 300
-                + C.GetAfflictionStrength("hypoxemia") / 400
-                + Math.Max(C.GetAfflictionStrength("radiationsickness") - 25, 0) / 400
+                C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Sepsis, "sepsis") / 300f
+                + C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Hypoxemia, "hypoxemia") / 400f
+                + Math.Max(C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.RadiationSickness, "radiationsickness") - 25f, 0f) / 400f
                )
-                * NTC.GetMultiplier(C.Human, "anyorgandamage")
-                * NTConfig.Get("NT_organDamageGain", 1)
+                * NTC.GetMultiplier(C, "anyorgandamage")
+                * NTConfig.Hot.OrganDamageGainInt
                 * dt;
         }));
 
         l.Add(new NTStatFloat("clottingrate", 0, 100, 1, (C, dt) =>
         {
-            return Math.Clamp(1 - C.GetAfflictionStrength("liverdamage") / 100, 0, 1)
-                    * C.GetFloatStat("healingrate")
-                    * Math.Clamp(1 - C.GetAfflictionStrength("afstreptokinase"), 0, 1)
-                    * NTC.GetMultiplier(C.Human, "clottingrate");
+            return Math.Clamp(1f - C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.LiverDamage, "liverdamage") / 100f, 0f, 1f)
+                    * C.GetFloatStatFast(BuiltinFloatSlot.HealingRate)
+                    * Math.Clamp(1f - C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AfStreptokinase, "afstreptokinase"), 0f, 1f)
+                    * NTC.GetMultiplier(C, "clottingrate");
         }));
 
         l.Add(new NTStatFloat("bloodamount", 0, 100, 1, (C, dt) =>
         {
-            return Math.Clamp(100 - C.GetAfflictionStrength("bloodloss"), 0, 100);
+            return Math.Clamp(100f - C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Bloodloss, "bloodloss"), 0f, 100f);
         }));
 
         l.Add(new NTStatBool("stasis", false, (C, dt) =>
         {
-            return C.GetAfflictionStrength("stasis") > 0;
+            return C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Stasis, "stasis") > 0f;
         }));
 
         l.Add(new NTStatBool("sedated", false, (C, dt) =>
         {
-            return C.GetAfflictionStrength("analgesia") > 0
-                    || C.GetAfflictionStrength("anesthesia") > 10
-                    || C.GetAfflictionStrength("drunk") > 20
-                    || C.GetAfflictionStrength("stasis") > 0;
+            return C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Analgesia, "analgesia") > 0f
+                    || C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Anesthesia, "anesthesia") > 10f
+                    || C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Drunk, "drunk") > 20f
+                    || C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Stasis, "stasis") > 0f;
         }));
 
         l.Add(new NTStatFloat("withdrawal", 0, 100, 1, (C, dt) =>
         {
-            return Math.Max(Math.Max(C.GetAfflictionStrength("opiatewithdrawal"), C.GetAfflictionStrength("chemwithdrawal")), C.GetAfflictionStrength("alcoholwithdrawal"));
+            return Math.Max(
+                Math.Max(
+                    C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.OpiateWithdrawal, "opiatewithdrawal"),
+                    C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.ChemWithdrawal, "chemwithdrawal")),
+                C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AlcoholWithdrawal, "alcoholwithdrawal"));
         }));
 
         l.Add(new NTStatFloat("availableoxygen", 0, 100, 1, (C, dt) =>
         {
-            float Res = Math.Clamp(C.Human.Oxygen, 0, 100);
+            float Res = Math.Clamp(C.Human.Oxygen, 0f, 100f);
             // heart isnt pumping blood? no new oxygen is getting into the bloodstream, no matter how oxygen rich the air in the lungs
-            Res *= (1 - C.GetAfflictionStrength("fibrillation") / 100);
+            Res *= (1f - C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Fibrillation, "fibrillation") / 100f);
             // and uuuh, maybe also dont let people without lungs or broken lungs use the oxygen where their lungs should be
-            if (C.GetAfflictionStrength("cardiacarrest") > 1 || C.GetAfflictionStrength("lungdamage") == 100 || C.GetAfflictionStrength("lungremoved") > 0.1) Res = 0;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.CardiacArrest, "cardiacarrest") > 1f
+                || C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.LungDamage, "lungdamage") == 100f
+                || C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.LungRemoved, "lungremoved") > 0.1) Res = 0f;
             return Res;
         }));
 
@@ -94,7 +101,7 @@ public partial class NTStats
 
         l.Add(new NTStatBool("forceprone", false, (C, dt) =>
         {
-            return C.HasAffliction("forceprone");
+            return C.HasGlobalAfflictionFast(NTPerfCache.WellKnownSlots.ForceProne, "forceprone");
         }));
 
         l.Add(new NTStatBool("wheelchaired", false, (C, dt) =>
@@ -104,8 +111,8 @@ public partial class NTStats
 
             if (Res)
             {
-                C.SetBoolStat("lockleftleg", C.GetBoolStat("lockleftarm"));
-                C.SetBoolStat("lockrightleg", C.GetBoolStat("lockrightarm"));
+                C.SetBoolStatFast(BuiltinBoolSlot.LockLeftLeg, C.GetBoolStatFast(BuiltinBoolSlot.LockLeftArm));
+                C.SetBoolStatFast(BuiltinBoolSlot.LockRightLeg, C.GetBoolStatFast(BuiltinBoolSlot.LockRightArm));
             }
 
             return Res;
@@ -113,52 +120,55 @@ public partial class NTStats
 
         l.Add(new NTStatFloat("speedmultiplier", 0, 100, 1, (C, dt) =>
         {
-            float Res = 1;
-            if (C.GetAfflictionStrength("spinalcordinjury") > 0) Res = -9001f;
-            if (C.GetAfflictionStrength("vomiting") > 0) Res *= .8f;
-            if (C.GetAfflictionStrength("nausea_nt") > 0) Res *= .9f;
-            if (C.GetAfflictionStrength("anesthesia") > 0) Res *= .5f;
-            if (C.GetAfflictionStrength("opiateoverdose") > 50) Res *= .5f;
+            float Res = 1f;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.SpinalCordInjury, "spinalcordinjury") > 0f) Res = -9001f;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Vomiting, "vomiting") > 0f) Res *= .8f;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.NauseaNt, "nausea_nt") > 0f) Res *= .9f;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Anesthesia, "anesthesia") > 0f) Res *= .5f;
+            if (C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.OpiateOverdose, "opiateoverdose") > 50f) Res *= .5f;
 
-            if (C.GetFloatStat("withdrawal") > 80)
+            float withdrawal = C.GetFloatStatFast(BuiltinFloatSlot.Withdrawal);
+            if (withdrawal > 80f)
             {
                 Res *= .5f;
             }
-            else if (C.GetFloatStat("withdrawal") > 40)
+            else if (withdrawal > 40f)
             {
                 Res *= .7f;
             }
-            else if (C.GetFloatStat("withdrawal") > 20)
+            else if (withdrawal > 20f)
             {
                 Res *= .9f;
             }
 
-            if (C.GetAfflictionStrength("drunk") > 80)
+            float drunk = C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Drunk, "drunk");
+            if (drunk > 80f)
             {
                 Res *= .5f;
             }
-            else if (C.GetAfflictionStrength("drunk") > 40)
+            else if (drunk > 40f)
             {
                 Res *= .7f;
             }
-            else if (C.GetAfflictionStrength("drunk") > 20)
+            else if (drunk > 20f)
             {
                 Res *= .8f;
             }
 
-            Res += C.GetAfflictionStrength("afadrenaline") / 100;
+            float adrenaline = C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AfAdrenaline, "afadrenaline");
+            Res += adrenaline / 100f;
 
-            Res *= (float)NTC.GetSpeed(C.Human);
+            Res *= (float)NTC.GetSpeed(C);
 
-            bool wheelchair = C.GetBoolStat("wheelchaired");
-            bool leftLeg = C.GetBoolStat("lockleftleg");
-            bool rightLeg = C.GetBoolStat("lockrightleg");
-            bool leftArm = C.GetBoolStat("lockleftarm");
-            bool rightArm = C.GetBoolStat("lockrightarm");
+            bool wheelchair = C.GetBoolStatFast(BuiltinBoolSlot.Wheelchaired);
+            bool leftLeg = C.GetBoolStatFast(BuiltinBoolSlot.LockLeftLeg);
+            bool rightLeg = C.GetBoolStatFast(BuiltinBoolSlot.LockRightLeg);
+            bool leftArm = C.GetBoolStatFast(BuiltinBoolSlot.LockLeftArm);
+            bool rightArm = C.GetBoolStatFast(BuiltinBoolSlot.LockRightArm);
 
             if (leftLeg || rightLeg)
             {
-                if (C.GetAfflictionStrength("afadrenaline") < 0.1 || wheelchair)
+                if (adrenaline < 0.1 || wheelchair)
                 {
                     Res *= .5f;
                 }
@@ -185,25 +195,39 @@ public partial class NTStats
 
         l.Add(new NTStatFloat("slowdown", 0, 100, 0, (C, dt) =>
         {
-            return Math.Clamp(100 * (1 - C.GetFloatStat("speedmultiplier")), 0, 100);
+            return Math.Clamp(100f * (1f - C.GetFloatStatFast(BuiltinFloatSlot.SpeedMultiplier)), 0f, 100f);
         }));
 
         l.Add(new NTStatFloat("bonegrowthCount", 0, 100, 0, (C, dt) =>
         {
-            float count = 0;
-            foreach (LimbType Limb in HF.LimbsToCheck)
+            int slot = NTPerfCache.WellKnownSlots.StimulatedBoneGrowth;
+            if (!C.HasAnyAfflictionInSnap(slot))
             {
-                if (C.GetAfflictionStrengthLimb("stimulatedbonegrowth", Limb) > 0) count++;
+                return 0f;
+            }
+
+            float count = 0f;
+            List<LimbType> limbs = HF.LimbsToCheck;
+            for (int i = 0; i < limbs.Count; i++)
+            {
+                if (C.GetLimbStrengthFast(slot, limbs[i], "stimulatedbonegrowth") > 0f) count++;
             }
             return count;
         }));
 
         l.Add(new NTStatFloat("burndamage", 0, 100, 0, (C, dt) =>
         {
-            float total = 0;
-            foreach (LimbType Limb in HF.LimbsToCheck)
+            int slot = NTPerfCache.WellKnownSlots.Burn;
+            if (!C.HasAnyAfflictionInSnap(slot))
             {
-                total += C.GetAfflictionStrengthLimb("burn", Limb, 0);
+                return 0f;
+            }
+
+            float total = 0f;
+            List<LimbType> limbs = HF.LimbsToCheck;
+            for (int i = 0; i < limbs.Count; i++)
+            {
+                total += C.GetLimbStrengthFast(slot, limbs[i], "burn", 0f);
             }
             return total;
         }));

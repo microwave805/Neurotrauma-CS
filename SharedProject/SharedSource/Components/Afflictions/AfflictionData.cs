@@ -493,7 +493,7 @@ public class NTAfflictionsToAdd
                 // Apply Fibrillation multipliers only when progressing
                 if (fibrillationSpeed > 0)
                 {
-                    fibrillationSpeed *= NTC.GetMultiplier(C, "fibrillation") * NTConfig.Get("NT_fibrillationSpeed", 1f);
+                    fibrillationSpeed *= NTC.GetMultiplier(C, "fibrillation") * NTConfig.Hot.FibrillationSpeed;
                 }
 
 
@@ -598,7 +598,7 @@ public class NTAfflictionsToAdd
 
                     if (HF.Chance((float)Math.Pow(CavityAbove70 / 100f, 10)))
                     {
-                        C.AddAffliction("sepsis", dT * NTConfig.Get("NT_SepsisRate", 1f));
+                        C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
                     }
 
                     // Nausea & Fever & Abdominal Pain
@@ -1651,7 +1651,7 @@ public class NTAfflictionsToAdd
                 if (PassiveRegeneration > 0)
                 {
                     PassiveRegeneration *= NTC.GetMultiplier(C, "neurotraumagain")
-                        * NTConfig.Get("NT_neurotraumaGain", 1f)
+                        * NTConfig.Hot.NeurotraumaGain
                         * (1 - Math.Clamp(C.GetAfflictionStrength("afmannitol"), 0f, 0.5f));
                 }
                 else if (PassiveRegeneration < -0.04f * dT)
@@ -2501,7 +2501,7 @@ public class NTAfflictionsToAdd
 
                 if (!(str > 0)) return;
 
-                C.AddAfflictionLimb("gangrene", Limb, HF.BoolToNum(HF.Chance(0.1f)) * 0.5f * NTConfig.Get("NT_gangrenespeed", 1f) * dT);
+                C.AddAfflictionLimb("gangrene", Limb, HF.BoolToNum(HF.Chance(0.1f)) * 0.5f * NTConfig.Hot.GangreneSpeed * dT);
             })
             .Build()
             );
@@ -2568,7 +2568,7 @@ public class NTAfflictionsToAdd
 
                 if (HF.Chance(str < 15 ? 0 : str / 1000))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Get("NT_SepsisRate", 1f));
+                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Passive Regeneration below 15
@@ -2758,14 +2758,14 @@ public class NTAfflictionsToAdd
 
                 if (InfectIndex > 0)
                 {
-                    InfectIndex *= NTConfig.Get("NT_infectionRate", 1f) * Math.Clamp(C.GetAfflictionStrengthLimb("iced", Limb), 1, 10);
+                    InfectIndex *= NTConfig.Hot.InfectionRate * Math.Clamp(C.GetAfflictionStrengthLimb("iced", Limb), 1, 10);
                 }
 
                 C.AddAfflictionLimb(ID, Limb, InfectIndex);
 
                 if (HF.Chance(str + InfectIndex < 50 ? 0 : (str + InfectIndex) / 1000))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Get("NT_SepsisRate", 1f));
+                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Effects:
@@ -2812,7 +2812,7 @@ public class NTAfflictionsToAdd
 
                 if (HF.Chance(ForeignBodyCutChance))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Get("NT_SepsisRate", 1f));
+                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Inflammation
@@ -3354,12 +3354,12 @@ public class NTAfflictionsToAdd
                 // Heart Attack + Stroke
                 if (str > 150)
                 {
-                    if (C.GetAfflictionStrength("afstreptokinase") <= 0 && C.GetAfflictionStrength("heartremoved") <= 0 && HF.Chance((float)(NTConfig.Get("NT_heartattackChance", 1f) * ((str - 150) / 50 * 0.02f))))
+                    if (C.GetAfflictionStrength("afstreptokinase") <= 0 && C.GetAfflictionStrength("heartremoved") <= 0 && HF.Chance((float)(NTConfig.Hot.HeartAttackChance * ((str - 150) / 50 * 0.02f))))
                     {
                         C.AddAffliction("heartattack", 50);
                     }
 
-                    if (HF.Chance((float)(NTConfig.Get("NT_strokeChance", 1f) * ((str - 150) / 50 * 0.02f + Math.Clamp(C.GetAfflictionStrength("afstreptokinase"), 0, 1) * 0.05f))))
+                    if (HF.Chance((float)(NTConfig.Hot.StrokeChance * ((str - 150) / 50 * 0.02f + Math.Clamp(C.GetAfflictionStrength("afstreptokinase"), 0, 1) * 0.05f))))
                     {
                         C.AddAffliction("stroke", 5);
                     }
@@ -3666,7 +3666,7 @@ public class NTAfflictionsToAdd
                     {
                         if (HF.LimbIsExtremity(limb) && HF.Chance(0.04f))
                         {
-                            C.AddAfflictionLimb("gangrene", limb, (0.5f + str / 150f) * NTConfig.Get("NT_gangrenespeed", 1f) * dT);
+                            C.AddAfflictionLimb("gangrene", limb, (0.5f + str / 150f) * NTConfig.Hot.GangreneSpeed * dT);
                         }
                     }
 
@@ -4284,7 +4284,7 @@ public class NTAfflictionsToAdd
             builder.New("laytable")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (!NTConfig.Get("NT_SurgeryTableHealsMore", false))
+                if (!NTConfig.Hot.SurgeryTableHealsMore)
                 {
                     C.SetAffliction(ID, 0);
                     return;
@@ -4326,7 +4326,7 @@ public class NTAfflictionsToAdd
              builder.New("healdamage")
              .SetUpdateAction((C, ID, Limb, dT) =>
              {
-                 if (!NTConfig.Get("NT_DoExtraMatriarchHealing", false))
+                 if (!NTConfig.Hot.DoExtraMatriarchHealing)
                  {
                      return;
                  }

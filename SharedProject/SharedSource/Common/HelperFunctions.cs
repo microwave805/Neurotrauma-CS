@@ -2162,7 +2162,7 @@ namespace Neurotrauma
             {
                 AddAfflictionLimb(Character, "fracturedextremity", GivenLimbType, Strength, Character);
 
-                if (Strength > 0 && NTConfig.Get("NT_fracturesRemoveCasts", true))
+                if (Strength > 0 && NTConfig.Hot.FracturesRemoveCasts)
                 {
                     SetAfflictionLimb(Character, "plastercast", GivenLimbType, 0);
                 }
@@ -2327,19 +2327,52 @@ namespace Neurotrauma
         /// <param name="Key">The stat relevant for this limb.</param>
         /// <returns>True if it should, else False.</returns>
         public static bool LimbLockedInitial(NTHuman C, LimbType Limb, string Key)
-        {   
-            return (
-                    C.HasSymptom(Key)
-                    || LimbIsAmputated(C.Human, Limb)
+        {
+            if (C.HasSymptom(Key))
+            {
+                return true;
+            }
 
-                    || (GetAfflictionStrengthLimb(C.Human, Limb, "bandaged") <= 0 
-                        && GetAfflictionStrengthLimb(C.Human, Limb, "bandageddirty") <= 0 && GetAfflictionStrength(C.Human, "afadrenaline") <= 0 
-                        && LimbIsDislocated(C.Human, Limb, Limb == LimbType.LeftArm || Limb == LimbType.RightArm))
+            LimbType normLimb = NTPerfCache.NormalizeLimbTypeFast(Limb);
+            if (C.IsInUpdateCycle)
+            {
+                if (normLimb != LimbType.Torso && normLimb != LimbType.None)
+                {
+                    int limbIdx = NTPerfCache.LimbTypeToIndex(normLimb);
+                    if (limbIdx >= 0 && C.IsLimbSeveredInCycle(limbIdx))
+                    {
+                        return true;
+                    }
+                }
+            }
+            else if (LimbIsAmputated(C.Human, Limb))
+            {
+                return true;
+            }
 
-                    || (GetAfflictionStrengthLimb(C.Human, Limb, "plastercast") <= 0
-                        && GetAfflictionStrength(C.Human, "afadrenaline") <= 0
-                        && LimbIsBroken(C.Human, Limb, Limb == LimbType.LeftArm || Limb == LimbType.RightArm)
-           ));
+            NTPerfCache.WellKnownSlots.EnsureFresh();
+            bool isArm = Limb == LimbType.LeftArm || Limb == LimbType.RightArm;
+
+            int dislocationSlot = NTPerfCache.WellKnownSlots.Dislocation;
+            if (C.HasAnyAfflictionInSnap(dislocationSlot)
+                && C.HasLimbAfflictionFast(dislocationSlot, normLimb, "dislocation", isArm ? 100f : 0f)
+                && C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AfAdrenaline, "afadrenaline") <= 0f
+                && C.GetLimbStrengthFast(NTPerfCache.WellKnownSlots.Bandaged, Limb, "bandaged") <= 0f
+                && C.GetLimbStrengthFast(NTPerfCache.WellKnownSlots.BandagedDirty, Limb, "bandageddirty") <= 0f)
+            {
+                return true;
+            }
+
+            int fractureSlot = NTPerfCache.WellKnownSlots.FracturedExtremity;
+            if (C.HasAnyAfflictionInSnap(fractureSlot)
+                && C.HasLimbAfflictionFast(fractureSlot, normLimb, "fracturedextremity", isArm ? 100f : 0f)
+                && C.GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.AfAdrenaline, "afadrenaline") <= 0f
+                && C.GetLimbStrengthFast(NTPerfCache.WellKnownSlots.PlasterCast, Limb, "plastercast") <= 0f)
+            {
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -2357,8 +2390,8 @@ namespace Neurotrauma
             }
 
             return DamageValue - 0.01f 
-                * C.GetFloatStat("healingrate") 
-                * C.GetFloatStat("specificOrganDamageHealMultiplier") 
+                * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate)
+                * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier)
                 * deltaTime;
         }
 
@@ -2382,9 +2415,9 @@ namespace Neurotrauma
                     return DamageValue; 
                 }
 
-                return DamageValue - 0.01f * C.GetFloatStat("healingrate") * C.GetFloatStat("specificOrganDamageHealMultiplier") * deltaTime;
+                return DamageValue - 0.01f * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) * deltaTime;
             }
-            return DamageValue - 0.02f * C.GetFloatStat("healingrate") * C.GetFloatStat("specificOrganDamageHealMultiplier") * deltaTime;
+            return DamageValue - 0.02f * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.HealingRate) * C.GetFloatStatFast(NTStats.BuiltinFloatSlot.SpecificOrganDamageHealMultiplier) * deltaTime;
         }
 
         // ---------------------------------------- Client Related Helper Functions -------------------------------------------------- \\

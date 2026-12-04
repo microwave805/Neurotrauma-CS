@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Barotrauma.LuaCs.Compatibility;
 using MonoMod.RuntimeDetour;
 using static Neurotrauma.NTAfflictions;
@@ -24,6 +25,12 @@ public class NTHuman
     public Dictionary<String, bool> BoolStats { get; private set; }
     public Dictionary<String, float> FloatStats { get; private set; }
 
+    internal readonly bool[] builtinBoolValues = new bool[NTStats.BuiltinBoolSlot.Count];
+    internal readonly float[] builtinFloatValues = new float[NTStats.BuiltinFloatSlot.Count];
+    private int builtinBoolMask;
+    private int builtinFloatMask;
+    private int constructedStatKeysVersion;
+
     public Dictionary<String, int> AffDelay {  get; private set; }
 
     private NTSymptomsStorage Symptoms;
@@ -40,29 +47,44 @@ public class NTHuman
 
         this.AffDelay = new Dictionary<String, int>();
 
-        this.BoolStats = new Dictionary<String, bool>();
-        this.FloatStats = new Dictionary<String, float>();
+        NTStats.StatUpdatePlan plan = NTStats.GetUpdatePlan();
+        this.BoolStats = new Dictionary<String, bool>(plan.BoolStats.Length);
+        this.FloatStats = new Dictionary<String, float>(plan.FloatStats.Length);
 
         this.Tags = new CharacterTags();
 
         NTHumans.Add(Human, this);
 
-        if (NTConfig.Get("NT_DEBUG_MODE", false)) HF.Print($"New NTHuman {this.Human.Name} created !");
+        if (NTConfig.Hot.DebugMode) HF.Print($"New NTHuman {this.Human.Name} created !");
 
-        foreach (var item in NTStats.StatRegistry)
+        int bMask = 0;
+        NTStats.BoolStatPlanEntry[] boolPlan = plan.BoolStats;
+        for (int i = 0; i < boolPlan.Length; i++)
         {
-            string name = item.Key;
-            NTStats.NTStat stat = item.Value;
-
-            if (stat is NTStats.NTStatBool)
+            ref readonly NTStats.BoolStatPlanEntry entry = ref boolPlan[i];
+            this.BoolStats.Add(entry.Name, entry.DefaultVal);
+            if (entry.BuiltinSlot >= 0)
             {
-                this.BoolStats.Add(name, ((NTStats.NTStatBool)stat).DefaultValue);
-            }
-            else if (stat is NTStats.NTStatFloat)
-            {
-                this.FloatStats.Add(name, ((NTStats.NTStatFloat)stat).DefaultStrength);
+                builtinBoolValues[entry.BuiltinSlot] = entry.DefaultVal;
+                bMask |= 1 << entry.BuiltinSlot;
             }
         }
+        builtinBoolMask = bMask;
+
+        int fMask = 0;
+        NTStats.FloatStatPlanEntry[] floatPlan = plan.FloatStats;
+        for (int i = 0; i < floatPlan.Length; i++)
+        {
+            ref readonly NTStats.FloatStatPlanEntry entry = ref floatPlan[i];
+            this.FloatStats.Add(entry.Name, entry.DefaultVal);
+            if (entry.BuiltinSlot >= 0)
+            {
+                builtinFloatValues[entry.BuiltinSlot] = entry.DefaultVal;
+                fMask |= 1 << entry.BuiltinSlot;
+            }
+        }
+        builtinFloatMask = fMask;
+        constructedStatKeysVersion = plan.KeysVersion;
     }
 
 
@@ -71,11 +93,8 @@ public class NTHuman
     /// </summary>
     public static NTHuman? getNTHumanFromCharacter(Character Human)
     {
-        if (NTHumans.ContainsKey(Human))
-        {
-            return NTHumans[Human];
-        }
-        return null;
+        if (Human == null) return null;
+        return NTHumans.TryGetValue(Human, out NTHuman? ntHuman) ? ntHuman : null;
     }
 
     public static void RemoveNTHuman(NTHuman Human)
@@ -86,13 +105,178 @@ public class NTHuman
     #region Stats
     // ========== STATS    ==========
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool GetBoolStatFast(int slot)
+    {
+        if ((builtinBoolMask & (1 << slot)) != 0)
+        {
+            return builtinBoolValues[slot];
+        }
+
+        return GetBoolStat(NTStats.BuiltinBoolNames[slot]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal float GetFloatStatFast(int slot)
+    {
+        if ((builtinFloatMask & (1 << slot)) != 0)
+        {
+            return builtinFloatValues[slot];
+        }
+
+        return GetFloatStat(NTStats.BuiltinFloatNames[slot]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetBoolStatFast(int slot, bool val)
+    {
+        if ((builtinBoolMask & (1 << slot)) != 0)
+        {
+            if (builtinBoolValues[slot] != val)
+            {
+                builtinBoolValues[slot] = val;
+                BoolStats[NTStats.BuiltinBoolNames[slot]] = val;
+            }
+            return;
+        }
+
+        SetBoolStat(NTStats.BuiltinBoolNames[slot], val);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetFloatStatFast(int slot, float val)
+    {
+        if ((builtinFloatMask & (1 << slot)) != 0)
+        {
+            if (builtinFloatValues[slot] != val)
+            {
+                builtinFloatValues[slot] = val;
+                FloatStats[NTStats.BuiltinFloatNames[slot]] = val;
+            }
+            return;
+        }
+
+        SetFloatStat(NTStats.BuiltinFloatNames[slot], val);
+    }
+
+    private void SyncBuiltinStatsFromDicts()
+    {
+        int bMask = 0;
+        for (int i = 0; i < NTStats.BuiltinBoolSlot.Count; i++)
+        {
+            if (BoolStats.TryGetValue(NTStats.BuiltinBoolNames[i], out bool val))
+            {
+                builtinBoolValues[i] = val;
+                bMask |= 1 << i;
+            }
+        }
+        builtinBoolMask = bMask;
+
+        int fMask = 0;
+        for (int i = 0; i < NTStats.BuiltinFloatSlot.Count; i++)
+        {
+            if (FloatStats.TryGetValue(NTStats.BuiltinFloatNames[i], out float val))
+            {
+                builtinFloatValues[i] = val;
+                fMask |= 1 << i;
+            }
+        }
+        builtinFloatMask = fMask;
+    }
+
     public void UpdateStats(float deltaTime)
     {
+        NTPerfCache.WellKnownSlots.EnsureFresh();
+
         if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.UpdateStats"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.UpdateStats", this, deltaTime);
             RefreshCycleStateAfterExternalCall();
         }
+
+        NTStats.StatUpdatePlan plan = NTStats.GetUpdatePlan();
+        if (constructedStatKeysVersion == plan.KeysVersion
+            && BoolStats.Count == plan.BoolStats.Length
+            && FloatStats.Count == plan.FloatStats.Length)
+        {
+            NTStats.BoolStatPlanEntry[] boolPlan = plan.BoolStats;
+            for (int i = 0; i < boolPlan.Length; i++)
+            {
+                ref readonly NTStats.BoolStatPlanEntry entry = ref boolPlan[i];
+                Func<NTHuman, float, bool>? fn = entry.UpdateFn;
+                if (fn == null)
+                {
+                    continue;
+                }
+
+                bool next = fn(this, deltaTime);
+                int slot = entry.BuiltinSlot;
+                if (slot >= 0)
+                {
+                    if (builtinBoolValues[slot] != next)
+                    {
+                        builtinBoolValues[slot] = next;
+                        BoolStats[entry.Name] = next;
+                    }
+                }
+                else
+                {
+                    ref bool slotRef = ref CollectionsMarshal.GetValueRefOrNullRef(BoolStats, entry.Name);
+                    if (!Unsafe.IsNullRef(ref slotRef))
+                    {
+                        slotRef = next;
+                    }
+                    else
+                    {
+                        BoolStats[entry.Name] = next;
+                    }
+                }
+            }
+
+            NTStats.FloatStatPlanEntry[] floatPlan = plan.FloatStats;
+            for (int i = 0; i < floatPlan.Length; i++)
+            {
+                ref readonly NTStats.FloatStatPlanEntry entry = ref floatPlan[i];
+                Func<NTHuman, float, float>? fn = entry.UpdateFn;
+                if (fn == null)
+                {
+                    continue;
+                }
+
+                float next = fn(this, deltaTime);
+                int slot = entry.BuiltinSlot;
+                if (slot >= 0)
+                {
+                    if (builtinFloatValues[slot] != next)
+                    {
+                        builtinFloatValues[slot] = next;
+                        FloatStats[entry.Name] = next;
+                    }
+                }
+                else
+                {
+                    ref float slotRef = ref CollectionsMarshal.GetValueRefOrNullRef(FloatStats, entry.Name);
+                    if (!Unsafe.IsNullRef(ref slotRef))
+                    {
+                        slotRef = next;
+                    }
+                    else
+                    {
+                        FloatStats[entry.Name] = next;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        UpdateStatsFallback(deltaTime);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void UpdateStatsFallback(float deltaTime)
+    {
+        SyncBuiltinStatsFromDicts();
 
         foreach (var i in BoolStats)
         {
@@ -100,8 +284,15 @@ public class NTHuman
             bool val = i.Value;
 
             var stat = NTStats.StatRegistry[id];
+            bool next = ((NTStats.NTStatBool)stat).UpdateFunction?.Invoke(this, deltaTime) ?? val;
+            BoolStats[id] = next;
 
-            BoolStats[id] = ((NTStats.NTStatBool)stat).UpdateFunction?.Invoke(this, deltaTime) ?? val;
+            int slot = NTStats.GetBuiltinBoolSlot(id);
+            if (slot >= 0)
+            {
+                builtinBoolValues[slot] = next;
+                builtinBoolMask |= 1 << slot;
+            }
         }
 
         foreach (var i in FloatStats)
@@ -110,16 +301,23 @@ public class NTHuman
             float val = i.Value;
 
             var stat = NTStats.StatRegistry[id];
+            float next = ((NTStats.NTStatFloat)stat).UpdateFunction?.Invoke(this, deltaTime) ?? val;
+            FloatStats[id] = next;
 
-            FloatStats[id] = ((NTStats.NTStatFloat)stat).UpdateFunction?.Invoke(this, deltaTime) ?? val;
+            int slot = NTStats.GetBuiltinFloatSlot(id);
+            if (slot >= 0)
+            {
+                builtinFloatValues[slot] = next;
+                builtinFloatMask |= 1 << slot;
+            }
         }
     }
 
     public bool GetBoolStat(string StatID)
     {
-        if (BoolStats.ContainsKey(StatID))
+        if (BoolStats.TryGetValue(StatID, out bool val))
         {
-            return BoolStats[StatID];
+            return val;
         }
 
         HF.PrintError($"Trying to get an unknown bool stat : {StatID}. Target character : {this.Human.DisplayName}");
@@ -129,9 +327,9 @@ public class NTHuman
 
     public float GetFloatStat(string StatID)
     {
-        if (FloatStats.ContainsKey(StatID))
+        if (FloatStats.TryGetValue(StatID, out float val))
         {
-            return FloatStats[StatID];
+            return val;
         }
 
         HF.PrintError($"Trying to get an unknown double stat : {StatID}. Target character : {this.Human.DisplayName}");
@@ -141,9 +339,16 @@ public class NTHuman
 
     public void SetBoolStat(string StatID, bool val)
     {
-        if (BoolStats.ContainsKey(StatID))
+        ref bool slotRef = ref CollectionsMarshal.GetValueRefOrNullRef(BoolStats, StatID);
+        if (!Unsafe.IsNullRef(ref slotRef))
         {
-            BoolStats[StatID] = val;
+            slotRef = val;
+            int slot = NTStats.GetBuiltinBoolSlot(StatID);
+            if (slot >= 0)
+            {
+                builtinBoolValues[slot] = val;
+                builtinBoolMask |= 1 << slot;
+            }
             return;
         }
 
@@ -152,9 +357,16 @@ public class NTHuman
 
     public void SetFloatStat(string StatID, float val)
     {
-        if (FloatStats.ContainsKey(StatID))
+        ref float slotRef = ref CollectionsMarshal.GetValueRefOrNullRef(FloatStats, StatID);
+        if (!Unsafe.IsNullRef(ref slotRef))
         {
-            FloatStats[StatID] = val;
+            slotRef = val;
+            int slot = NTStats.GetBuiltinFloatSlot(StatID);
+            if (slot >= 0)
+            {
+                builtinFloatValues[slot] = val;
+                builtinFloatMask |= 1 << slot;
+            }
             return;
         }
 
@@ -293,6 +505,12 @@ public class NTHuman
         get => snapAfflictionCount;
     }
 
+    internal bool IsInUpdateCycle
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => cycleDepth > 0;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetActiveCycle(Character? target, [NotNullWhen(true)] out NTHuman? activeHuman)
     {
@@ -320,6 +538,7 @@ public class NTHuman
         cycleManagedByHooks = managedByHooks;
         vitalityDirty = false;
 
+        NTPerfCache.WellKnownSlots.EnsureFresh();
         RefreshCycleState();
 
         ActiveCycleCharacter = this.Human;
@@ -594,9 +813,126 @@ public class NTHuman
         snapAfflictionCount = newAfflictionCount;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasAnyAfflictionInSnap(int allSlotId)
+    {
+        if (cycleDepth <= 0 || allSlotId < 0)
+        {
+            return true;
+        }
+
+        Character? target = this.Human;
+        CharacterHealth? charHealth = target?.CharacterHealth;
+        if (charHealth == null)
+        {
+            return true;
+        }
+
+        return GetGlobalSnap(charHealth, allSlotId) != null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal float GetGlobalStrengthFast(int allSlotId, string fallbackId, float defaultValue = 0f)
+    {
+        if (cycleDepth > 0 && allSlotId >= 0)
+        {
+            Character? target = this.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            if (charHealth != null)
+            {
+                Affliction? aff = GetGlobalSnap(charHealth, allSlotId);
+                return aff == null ? defaultValue : HF.NormalizeFloat(aff.Strength);
+            }
+        }
+
+        return HF.GetAfflictionStrength(this.Human, fallbackId, defaultValue);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasGlobalAfflictionFast(int allSlotId, string fallbackId, float minAmount = 0f)
+    {
+        if (cycleDepth > 0 && allSlotId >= 0)
+        {
+            Character? target = this.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            if (charHealth != null)
+            {
+                Affliction? aff = GetGlobalSnap(charHealth, allSlotId);
+                return aff != null && aff.Strength >= minAmount;
+            }
+        }
+
+        return HF.HasAffliction(this.Human, fallbackId, minAmount);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal float GetLimbStrengthFast(int allSlotId, LimbType limbType, string fallbackId, float defaultValue = 0f)
+    {
+        if (cycleDepth > 0 && allSlotId >= 0)
+        {
+            Character? target = this.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            if (target != null && charHealth != null && !target.IdFreed)
+            {
+                LimbType resolvedLimbType = limbType switch
+                {
+                    LimbType.LeftLeg or LimbType.LeftFoot => IsLimbSeveredInCycle(NTPerfCache.LimbTypeToIndex(LimbType.LeftLeg)) ? LimbType.LeftThigh : limbType,
+                    LimbType.RightLeg or LimbType.RightFoot => IsLimbSeveredInCycle(NTPerfCache.LimbTypeToIndex(LimbType.RightLeg)) ? LimbType.RightThigh : limbType,
+                    _ => limbType
+                };
+
+                Limb? realLimb = GetCachedLimb(resolvedLimbType, excludeSevered: false);
+                if (realLimb == null)
+                {
+                    return defaultValue;
+                }
+
+                Affliction? aff = hasStandardLimbHealths
+                    ? GetLimbSnapBySlot(charHealth, allSlotId, realLimb)
+                    : GetLimbSnap(charHealth, allSlotId, realLimb, NTPerfCache.GetIdentifier(fallbackId));
+                return aff == null ? defaultValue : HF.NormalizeFloat(aff.Strength);
+            }
+        }
+
+        return HF.GetAfflictionStrengthLimb(this.Human, limbType, fallbackId, defaultValue);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasLimbAfflictionFast(int allSlotId, LimbType limbType, string fallbackId, float minAmount = 0f)
+    {
+        if (cycleDepth > 0 && allSlotId >= 0)
+        {
+            Character? target = this.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            if (target != null && charHealth != null)
+            {
+                LimbType resolvedLimbType = limbType switch
+                {
+                    LimbType.LeftLeg or LimbType.LeftFoot => IsLimbSeveredInCycle(NTPerfCache.LimbTypeToIndex(LimbType.LeftLeg)) ? LimbType.LeftThigh : limbType,
+                    LimbType.RightLeg or LimbType.RightFoot => IsLimbSeveredInCycle(NTPerfCache.LimbTypeToIndex(LimbType.RightLeg)) ? LimbType.RightThigh : limbType,
+                    _ => limbType
+                };
+
+                Limb? realLimb = GetCachedLimb(resolvedLimbType, excludeSevered: true);
+                if (realLimb == null)
+                {
+                    return false;
+                }
+
+                Affliction? aff = hasStandardLimbHealths
+                    ? GetLimbSnapBySlot(charHealth, allSlotId, realLimb)
+                    : GetLimbSnap(charHealth, allSlotId, realLimb, NTPerfCache.GetIdentifier(fallbackId));
+                return aff != null && aff.Strength >= minAmount;
+            }
+        }
+
+        return HF.HasAfflictionLimb(this.Human, fallbackId, limbType, minAmount);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void RefreshCycleStateAfterExternalCall()
     {
+        SyncBuiltinStatsFromDicts();
         if (cycleDepth > 0)
         {
             RefreshCycleState();
@@ -1164,6 +1500,7 @@ public class NTHuman
 
     public void PostHook(float deltaTime)
     {
+        NTPerfCache.WellKnownSlots.EnsureFresh();
         FlushVitalityIfDirty();
 
         if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.PostHook"))
@@ -1172,11 +1509,15 @@ public class NTHuman
             RefreshCycleStateAfterExternalCall();
         }
 
-        SetAffliction("slowdown", Math.Clamp(100*(1f - GetFloatStat("speedmultiplier")), 0, 100));
+        float slowdownStrength = Math.Clamp(100f * (1f - GetFloatStatFast(NTStats.BuiltinFloatSlot.SpeedMultiplier)), 0f, 100f);
+        if (slowdownStrength > 0f || HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.Slowdown))
+        {
+            SetAffliction("slowdown", slowdownStrength);
+        }
 
         if (this.Human != null && this.Human.IdFreed == false)
         {
-            this.Human.SetStun((float)GetAfflictionStrength("stun"));
+            this.Human.SetStun(GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Stun, "stun"));
 
             FlushVitalityIfDirty();
 
@@ -1186,8 +1527,11 @@ public class NTHuman
                 SetAffliction("unconsciousness", 100);
             }
 
-            SetFloatStat("speedmultiplier", 1f);
-            NTC.CharacterSpeedMultipliers.Remove(this);
+            SetFloatStatFast(NTStats.BuiltinFloatSlot.SpeedMultiplier, 1f);
+            if (NTC.CharacterSpeedMultipliers.Count > 0)
+            {
+                NTC.CharacterSpeedMultipliers.Remove(this);
+            }
 
         }
 
@@ -1279,6 +1623,10 @@ public class NTHuman
     /// </summary>
     public bool HasSymptom(String AfflictionID, LimbType Limb = LimbType.None)
     {
+        if (!this.Symptoms.HasAnySymptoms)
+        {
+            return false;
+        }
 
         NTAfflictionPrefab? aff = Initialization.NTAfflLoader.Get(AfflictionID);
 
@@ -1302,6 +1650,11 @@ public class NTHuman
             return false;
         }
 
+        if (!this.Symptoms.HasAnySymptoms)
+        {
+            return false;
+        }
+
         if (Affliction.LimbSpecific == false) Limb = LimbType.None;
 
         return this.Symptoms.HasSymptom(Affliction, Limb);
@@ -1318,6 +1671,10 @@ public class NTHuman
             EventService.Call("Neurotrauma.HumanUpdate.UpdateSymptoms", this);
             RefreshCycleStateAfterExternalCall();
         }
+        if (!this.Symptoms.HasAnySymptoms)
+        {
+            return;
+        }
         this.Symptoms.UpdateSymptoms();
     }
 
@@ -1326,6 +1683,13 @@ public class NTHuman
     private class NTSymptomsStorage
     {
         private NTHuman Human;
+        private int totalSymptomCount;
+
+        internal bool HasAnySymptoms
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => totalSymptomCount > 0;
+        }
 
 
         private Dictionary<String, NTSymptomData> HeadAfflictions;
@@ -1385,6 +1749,7 @@ public class NTHuman
             NTSymptomData d = new NTSymptomData(Aff, Duration, Aff.LimbSpecific ? limb : LimbType.None);
 
             l.Add(Aff.ID, d);
+            totalSymptomCount++;
 
             if (Aff.Real == false)
             {
@@ -1404,11 +1769,15 @@ public class NTHuman
 
         public void RemoveSymptom(NTAfflictionPrefab Aff, LimbType limb)
         {
-            if (this.HasSymptom(Aff, limb))
+            if (totalSymptomCount == 0)
             {
-                Dictionary<String, NTSymptomData> l = this.getDictFromLimb(limb);
+                return;
+            }
 
-                l.Remove(Aff.ID);
+            Dictionary<String, NTSymptomData> l = this.getDictFromLimb(limb);
+            if (l.Remove(Aff.ID))
+            {
+                totalSymptomCount--;
 
                 if (Aff.Real == false)
                 {
@@ -1429,6 +1798,11 @@ public class NTHuman
 
         public bool HasSymptom(NTAfflictionPrefab Aff, LimbType limb)
         {
+            if (totalSymptomCount == 0)
+            {
+                return false;
+            }
+
             Dictionary<String, NTSymptomData> l = this.getDictFromLimb(limb);
 
             return l.ContainsKey(Aff.ID);
@@ -1472,7 +1846,10 @@ public class NTHuman
                 }
 
                 // because bread removes better than key
-                Afflictions.Remove(key);
+                if (Afflictions.Remove(key))
+                {
+                    totalSymptomCount--;
+                }
             }
 
             expiredSymptoms.Clear();
@@ -1480,6 +1857,11 @@ public class NTHuman
 
         public void UpdateSymptoms()
         {
+            if (totalSymptomCount == 0)
+            {
+                return;
+            }
+
             TickAfflictions(HeadAfflictions, LimbType.Head);
             TickAfflictions(TorsoAfflictions, LimbType.Torso);
             TickAfflictions(RightArmAfflictions, LimbType.RightArm);
@@ -1531,19 +1913,20 @@ public class NTHuman
 
         public void RemoveTag(string Prefix, string TagID)
         {
-            if (!HasTag(Prefix, TagID)) return;
+            if (Tags.Count == 0) return;
             Tags.Remove(Prefix + "_" + TagID);
         }
 
         public bool HasTag(string Prefix, string TagID)
         {
+            if (Tags.Count == 0) return false;
             return Tags.ContainsKey(Prefix + "_" + TagID);
         }
 
         public float GetTag(string Prefix, string TagID)
         {
-            if (!HasTag(Prefix, TagID)) return 1;
-            return Tags[Prefix + "_" + TagID];
+            if (Tags.Count == 0) return 1f;
+            return Tags.TryGetValue(Prefix + "_" + TagID, out float val) ? val : 1f;
         }
     }
 

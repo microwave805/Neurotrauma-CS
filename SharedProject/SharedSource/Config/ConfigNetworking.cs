@@ -61,6 +61,7 @@ namespace Neurotrauma
                     }
                 }
 
+                RefreshHotCache();
                 OnConfigReceived(Table);
             }
             catch (Exception ex)
