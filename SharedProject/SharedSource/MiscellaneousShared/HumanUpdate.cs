@@ -158,6 +158,7 @@ public class NTHumanUpdate
         return cachedEventPriorities;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ThinkUpdate()
     {
         if (!HF.InGame())
@@ -166,6 +167,7 @@ public class NTHumanUpdate
             {
                 ClearWaveState();
             }
+            HF.ClearRecentAmputations();
             if (HF.HasPendingDeferredWork)
             {
                 HF.ClearPendingArmLocks();
@@ -254,6 +256,7 @@ public class NTHumanUpdate
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void ExecuteHumanUpdate(Character character, int prioMask, float deltaTime)
     {
         NTHuman? ntHuman = NTHuman.getNTHumanFromCharacter(character);

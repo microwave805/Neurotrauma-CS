@@ -30,8 +30,11 @@ namespace Neurotrauma
         // All HealthUI Limbs
         public static readonly List<LimbType> LimbsToCheck = [LimbType.LeftArm, LimbType.RightArm, LimbType.LeftLeg, LimbType.RightLeg, LimbType.Torso, LimbType.Head];
 
-        // Temporary Amputation debug print
-        private static readonly HashSet<LimbType> AmputatableLimbTypes = new() { LimbType.LeftArm, LimbType.RightArm, LimbType.LeftLeg, LimbType.RightLeg, LimbType.Head};
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsAmputatableLimb(LimbType limb)
+        {
+            return limb is LimbType.LeftArm or LimbType.RightArm or LimbType.LeftLeg or LimbType.RightLeg or LimbType.Head;
+        }
 
 
         // Limb Dictionaries
@@ -411,7 +414,7 @@ namespace Neurotrauma
             return GetCharacterInventorySlot(Character, 4);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static Item? GetItemInOuterWearFast(Character? character)
         {
             if (character?.Inventory is CharacterInventory ci
@@ -452,7 +455,7 @@ namespace Neurotrauma
             return GetCharacterInventorySlot(Character, 2);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static Item? GetItemInHeadWearFast(Character? character)
         {
             if (character?.Inventory is CharacterInventory ci
@@ -471,6 +474,37 @@ namespace Neurotrauma
             }
 
             return character?.Inventory != null ? GetItemInHeadWear(character) : null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+        internal static Item? GetItemInProstheticSlotFast(Character? character, InvSlotType prostheticSlot)
+        {
+            if (prostheticSlot == InvSlotType.None)
+            {
+                return null;
+            }
+
+            if (character?.Inventory is CharacterInventory ci && ci.slots != null && ci.SlotTypes != null)
+            {
+                InvSlotType[] slotTypes = ci.SlotTypes;
+                Inventory.ItemSlot[] slots = ci.slots;
+                int len = slotTypes.Length < slots.Length ? slotTypes.Length : slots.Length;
+                for (int i = len - 1; i >= 0; i--)
+                {
+                    if (slotTypes[i] == prostheticSlot)
+                    {
+                        Inventory.ItemSlot? slot = slots[i];
+                        if (slot != null && slot.items.Count > 0)
+                        {
+                            return slot.items[0];
+                        }
+                        return null;
+                    }
+                }
+                return null;
+            }
+
+            return character?.Inventory?.GetItemInLimbSlot(prostheticSlot);
         }
 
         /// <summary>
@@ -818,10 +852,22 @@ namespace Neurotrauma
             }, 35);
         }
 
+        private readonly struct PendingCharacterItemSpawn
+        {
+            public readonly string ItemIdentifier;
+            public readonly Character Target;
+
+            public PendingCharacterItemSpawn(string itemIdentifier, Character target)
+            {
+                ItemIdentifier = itemIdentifier;
+                Target = target;
+            }
+        }
+
         private static readonly List<(string ItemIdentifier, Vector2 Position)> pendingPositionItemSpawns = new();
         private static readonly List<(string ItemIdentifier, Vector2 Position)> pendingPositionItemSpawnsDrain = new();
-        private static readonly List<(string ItemIdentifier, Character Target)> pendingCharacterItemSpawns = new();
-        private static readonly List<(string ItemIdentifier, Character Target)> pendingCharacterItemSpawnsDrain = new();
+        private static readonly List<PendingCharacterItemSpawn> pendingCharacterItemSpawns = new(4);
+        private static readonly List<PendingCharacterItemSpawn> pendingCharacterItemSpawnsDrain = new(4);
 
         internal static void FlushPendingItemSpawns()
         {
@@ -853,10 +899,10 @@ namespace Neurotrauma
 
                 for (int i = 0; i < pendingCharacterItemSpawnsDrain.Count; i++)
                 {
-                    (string itemId, Character target) = pendingCharacterItemSpawnsDrain[i];
-                    if (target != null && !target.Removed && !target.IdFreed)
+                    PendingCharacterItemSpawn entry = pendingCharacterItemSpawnsDrain[i];
+                    if (entry.Target != null && !entry.Target.Removed && !entry.Target.IdFreed)
                     {
-                        SpawnItemAt(itemId, target.WorldPosition);
+                        SpawnItemAt(entry.ItemIdentifier, entry.Target.WorldPosition);
                     }
                 }
 
@@ -876,9 +922,11 @@ namespace Neurotrauma
             {
                 pendingCharacterItemSpawns.Clear();
             }
+            ClearRecentAmputations();
             UpdateHasPendingDeferredWork();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         internal static void SpawnItemAtCharacter(string itemIdentifier, Character target)
         {
 #if CLIENT
@@ -887,7 +935,7 @@ namespace Neurotrauma
 
             if (Entity.Spawner == null)
             {
-                pendingCharacterItemSpawns.Add((itemIdentifier, target));
+                pendingCharacterItemSpawns.Add(new PendingCharacterItemSpawn(itemIdentifier, target));
                 HasPendingDeferredWork = true;
                 return;
             }
@@ -1527,7 +1575,7 @@ namespace Neurotrauma
             );
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         private static void ApplyAfflictionFastInCycle(
             Character target,
             CharacterHealth charHealth,
@@ -1943,7 +1991,7 @@ namespace Neurotrauma
             SetAfflictionLimb(Target, AfflictionID, LimbType.Torso, NormalizeFloat(Strength), Aggressor == null ? Target : Aggressor, PreviousStrength);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static void SetGlobalAfflictionInCycle(
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
@@ -1981,7 +2029,7 @@ namespace Neurotrauma
             SetGlobalAfflictionWithExistingInCycle(target, charHealth, activeHuman, in entry, prefab, existing, normalizedStrength, resolvedAggressor);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static void AddGlobalAfflictionInCycle(
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
@@ -2025,7 +2073,7 @@ namespace Neurotrauma
             SetGlobalAfflictionWithExistingInCycle(target, charHealth, activeHuman, in entry, prefab, existing, next, resolvedAggressor);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static void AddGlobalAfflictionResistedInCycle(
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
@@ -2062,7 +2110,7 @@ namespace Neurotrauma
             SetAfflictionLimbCore(target, fallbackId, in entry, LimbType.Torso, nextStrength, resolvedAggressor, activeHuman);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         private static void SetGlobalAfflictionWithExistingInCycle(
             Character target,
             CharacterHealth charHealth,
@@ -2158,7 +2206,7 @@ namespace Neurotrauma
             SyncActiveCycleAfterFallbackWrite(activeHuman, charHealth, in entry, realLimb, existing, prevCount);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static void SetLimbAfflictionInCycle(
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
@@ -2170,7 +2218,7 @@ namespace Neurotrauma
             SetAfflictionLimbCore(activeHuman.Human, fallbackId, in entry, limb, strength, aggressor, activeHuman);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
         internal static void AddLimbAfflictionInCycle(
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
@@ -2203,6 +2251,7 @@ namespace Neurotrauma
             SetAfflictionLimbCore(Target, AfflictionID, in entry, GivenLimbType, Strength, Aggressor, activeHuman);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void SetAfflictionLimbCore(
             Character Target,
             string AfflictionID,
@@ -2343,6 +2392,7 @@ namespace Neurotrauma
             AddAfflictionLimbCore(Target, AfflictionID, in entry, GivenLimbType, Strength, Aggressor, activeHuman);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void AddAfflictionLimbCore(
             Character Target,
             string AfflictionID,
@@ -2626,6 +2676,7 @@ namespace Neurotrauma
         /// <param name="Character">Character whose limb will get dislocated.</param>
         /// <param name="GivenLimbType">Limb to dislocate.</param>
         /// <param name="Strength">Dislocation strength. Negative values will reduce it.</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static void DislocateLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
             GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
@@ -2644,6 +2695,7 @@ namespace Neurotrauma
         /// <param name="Character">Character whose limb will get fractured.</param>
         /// <param name="GivenLimbType">Limb to fracture.</param>
         /// <param name="Strength">Fracture strength. Negative values will reduce it.</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static void BreakLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
             GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
@@ -2696,6 +2748,7 @@ namespace Neurotrauma
         /// <param name="Character">Character to cut an artery of.</param>
         /// <param name="GivenLimbType">Limb to cut the artery of.</param>
         /// <param name="Strength">Arterial Cut strength. Negative values will reduce it.</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static void ArteryCutLimb(Character Character, LimbType GivenLimbType, float Strength = 1)
         {
             GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
@@ -3192,11 +3245,12 @@ namespace Neurotrauma
         /// <param name="GivenLimbType">The limb to amputate.</param>
         /// <param name="Attacker">A possible attacker that caused the amputation.</param>
         /// <returns>True if the affliction was applied, False if the limb was already gone.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static bool AmputateLimb(Character Character, LimbType GivenLimbType, Character? Attacker = null, bool IsTraumatic = false)
         {
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
 
-            if (!AmputatableLimbTypes.Contains(GivenLimbType))
+            if (!IsAmputatableLimb(GivenLimbType))
             {
                 HF.PrintError($"Tried to amputate {GivenLimbType}, which is not a valid limb. Please report this!");
                 return false;
@@ -3226,7 +3280,88 @@ namespace Neurotrauma
             return true;
         }
 
-        private static readonly HashSet<(Character, LimbType)> AmputationsToDo = new();
+        private readonly struct PendingAmputationGuard
+        {
+            public readonly Character Target;
+            public readonly LimbType Limb;
+            public readonly double ExpireTime;
+
+            public PendingAmputationGuard(Character target, LimbType limb, double expireTime)
+            {
+                Target = target;
+                Limb = limb;
+                ExpireTime = expireTime;
+            }
+        }
+
+        private static readonly List<PendingAmputationGuard> RecentAmputations = new(4);
+
+        internal static void ClearRecentAmputations()
+        {
+            if (RecentAmputations.Count > 0)
+            {
+                RecentAmputations.Clear();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static bool TryRegisterRecentAmputation(Character target, LimbType limb)
+        {
+            double now = Timing.TotalTime;
+            bool found = false;
+            for (int i = RecentAmputations.Count - 1; i >= 0; i--)
+            {
+                PendingAmputationGuard entry = RecentAmputations[i];
+                if (now >= entry.ExpireTime || now < entry.ExpireTime - 2.001 || entry.Target.Removed || entry.Target.IdFreed)
+                {
+                    int last = RecentAmputations.Count - 1;
+                    if (i != last)
+                    {
+                        RecentAmputations[i] = RecentAmputations[last];
+                    }
+                    RecentAmputations.RemoveAt(last);
+                }
+                else if (ReferenceEquals(entry.Target, target) && entry.Limb == limb)
+                {
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                return false;
+            }
+
+            RecentAmputations.Add(new PendingAmputationGuard(target, limb, now + 2.0));
+            return true;
+        }
+
+        internal static void PreJitAmputationHelpers()
+        {
+            try
+            {
+                const BindingFlags InstFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+                MethodInfo? tryReg = typeof(HF).GetMethod(nameof(TryRegisterRecentAmputation), StaticFlags);
+                if (tryReg != null) RuntimeHelpers.PrepareMethod(tryReg.MethodHandle);
+
+                Type guardListType = typeof(List<PendingAmputationGuard>);
+                RuntimeTypeHandle[] guardInst = [typeof(PendingAmputationGuard).TypeHandle];
+                MethodInfo? guardAdd = guardListType.GetMethod(nameof(List<PendingAmputationGuard>.Add), InstFlags);
+                if (guardAdd != null) RuntimeHelpers.PrepareMethod(guardAdd.MethodHandle, guardInst);
+                MethodInfo? guardRemoveAt = guardListType.GetMethod(nameof(List<PendingAmputationGuard>.RemoveAt), InstFlags);
+                if (guardRemoveAt != null) RuntimeHelpers.PrepareMethod(guardRemoveAt.MethodHandle, guardInst);
+
+                Type spawnListType = typeof(List<PendingCharacterItemSpawn>);
+                RuntimeTypeHandle[] spawnInst = [typeof(PendingCharacterItemSpawn).TypeHandle];
+                MethodInfo? spawnAdd = spawnListType.GetMethod(nameof(List<PendingCharacterItemSpawn>.Add), InstFlags);
+                if (spawnAdd != null) RuntimeHelpers.PrepareMethod(spawnAdd.MethodHandle, spawnInst);
+            }
+            catch
+            {
+            }
+        }
 
         /// <summary>
         /// Amputates an extremity and gives the surgeon the respective limb item.
@@ -3234,29 +3369,28 @@ namespace Neurotrauma
         /// <param name="UsingCharacter">Character performing the surgery.</param>
         /// <param name="GivenLimbType">The limb to amputate.</param>
         /// <param name="TargetCharacter">Character receiving the surgery.</param>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static void AmputateLimbAndGenerateItem(Character UsingCharacter, LimbType GivenLimbType, Character TargetCharacter, bool IsTraumatic = false)
         {
             if (TargetCharacter == null || TargetCharacter.Removed) return;
 
-            GivenLimbType = NormalizeLimbType(GivenLimbType);
+            GivenLimbType = NTPerfCache.NormalizeLimbTypeFast(GivenLimbType);
 
-            if (!AmputatableLimbTypes.Contains(GivenLimbType))
+            if (!IsAmputatableLimb(GivenLimbType))
             {
                 HF.PrintError($"Tried to amputate {GivenLimbType}, which is not a valid limb. Please report this!");
                 return;
             }
 
             // If the limb is already considered, move on. This prevents 2 different damage types from simultaneously dropping a limb.
-            if (LimbIsAmputated(TargetCharacter, GivenLimbType) || !AmputationsToDo.Add((TargetCharacter, GivenLimbType)))
+            if (LimbIsAmputated(TargetCharacter, GivenLimbType) || !TryRegisterRecentAmputation(TargetCharacter, GivenLimbType))
             {
                 return;
             }
 
-            LuaCsSetup.Instance.Timer.Wait(_ => AmputationsToDo.Remove((TargetCharacter, GivenLimbType)), 2000);
-
             if (GivenLimbType == LimbType.Head)
             {
-                GetItemInHeadWear(TargetCharacter)?.Drop(TargetCharacter, true);
+                GetItemInHeadWearFast(TargetCharacter)?.Drop(TargetCharacter, true);
             }
 
             bool hasGangrene = NTHuman.TryGetActiveCycle(TargetCharacter, out NTHuman? activeHuman)
@@ -3266,7 +3400,7 @@ namespace Neurotrauma
 
             // Check whether the limb has an equipped prosthetic.
             InvSlotType ProstheticSlot = LimbToProstheticSlot(GivenLimbType);
-            var HasProsthetic = ProstheticSlot != InvSlotType.None ? TargetCharacter.Inventory.GetItemInLimbSlot(ProstheticSlot) : null;
+            Item? HasProsthetic = ProstheticSlot != InvSlotType.None ? GetItemInProstheticSlotFast(TargetCharacter, ProstheticSlot) : null;
 
             if (!AmputateLimb(TargetCharacter, GivenLimbType, UsingCharacter, IsTraumatic)) return;
 

@@ -47,6 +47,7 @@ public partial class NTHuman
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ExecuteAllUnseenDefaultConstantsFast(CharacterHealth charHealth, ulong seenConstMask, float dT)
     {
         Character human = this.Human;
@@ -60,6 +61,32 @@ public partial class NTHuman
         float[] fVals = builtinFloatValues;
 
         bool stasis = bVals[BoolStat.Stasis];
+
+        if (hotMask == 0u
+            && !stasis
+            && !this.Symptoms.HasAnySymptoms
+            && statsAreCleanDefaults
+            && dT >= 0f
+            && (seenConstMask & ((1UL << 11) | (1UL << 13))) == ((1UL << 11) | (1UL << 13))
+            && increasedHeartrateDelayReached
+            && NTPerfCache.HasStringIntDictVersionGetter
+            && affDelayCachedCount == this.AffDelay.Count
+            && affDelayCachedVer == NTPerfCache.GetStringIntDictVersion(this.AffDelay))
+        {
+            float cleanBp = SnapGlobalStrength(gSnap, gGen, gen, Slots.BloodPressure);
+            if (cleanBp >= 81f && cleanBp <= 120f && !SnapPresent(gGen, gen, Slots.Slowdown))
+            {
+                Item? cleanOuterWear = GetOuterWearInCycleFast(human);
+                if (cleanOuterWear == null || cleanOuterWear.Prefab.Identifier != NTAfflictionsToAdd.NtWheelchairId)
+                {
+                    if ((seenConstMask & (1UL << 6)) == 0)
+                    {
+                        ExecuteLockedHandsFast(human, gGen, gen, "lockedhands");
+                    }
+                    return;
+                }
+            }
+        }
         float newOrganDamage = fVals[FloatStat.NewOrganDamage];
         bool canSkipEmptyOrganDamage = newOrganDamage == 0f
             && fVals[FloatStat.HealingRate] >= 0f
@@ -372,7 +399,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBurnManagerAllLimbsFast(bool hasBurn, bool hasFirst, bool hasSecond, bool hasThird)
     {
         List<LimbType> limbsToCheck = HF.LimbsToCheck;
@@ -411,6 +438,7 @@ public partial class NTHuman
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private bool TryExecuteBuiltinActiveFast(byte activeKind, string affID, LimbType limb, float dT)
     {
         Character? human = this.Human;
@@ -753,7 +781,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteSeizureActive(string affID, float dT)
     {
         AddGlobalAfflictionFast(Slots.Seizure, affID, -1f * dT);
@@ -771,7 +799,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteRadiationSicknessActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         float strength = SnapGlobalStrength(gSnap, gGen, gen, Slots.RadiationSickness);
@@ -800,7 +828,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteRespiratoryArrestActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (!GetBoolStatFast(BoolStat.Stasis)
@@ -830,7 +858,7 @@ public partial class NTHuman
         SetSymptomFalseFast(Sym.ShortnessOfBreath, "shortnessofbreath");
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteOpiateOverdoseActive(Affliction?[] gSnap, uint[] gGen, uint gen, float dT)
     {
         float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.OpiateOverdose);
@@ -851,7 +879,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteTamponadeActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (SnapGlobalStrength(gSnap, gGen, gen, Slots.HeartRemoved) > 0f)
@@ -892,7 +920,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteInfectedCavityActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -938,7 +966,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecutePneumothoraxActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.Pneumothorax);
@@ -964,7 +992,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteStasisActive(string affID, float dT)
     {
         AddGlobalAfflictionFast(Slots.Stasis, affID, -1f * dT);
@@ -985,7 +1013,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteOpiateWithdrawalActive(Affliction?[] gSnap, uint[] gGen, uint gen)
     {
         float str = SnapGlobalStrength(gSnap, gGen, gen, Slots.OpiateWithdrawal);
@@ -1008,7 +1036,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteComaActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1038,7 +1066,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteAfAntibioticsActive(string affID, float dT)
     {
         AddGlobalAfflictionFast(Slots.AfAntibiotics, affID, -0.5f * dT);
@@ -1060,7 +1088,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteTraumaticShockActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (SnapGlobalStrength(gSnap, gGen, gen, Slots.TShockTimeout) > 0f)
@@ -1097,7 +1125,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteInternalBleedingActive(string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1116,7 +1144,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBoneDamageActive(Character human, Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1151,7 +1179,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBleedingActive(Character human, uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str;
@@ -1229,7 +1257,7 @@ public partial class NTHuman
                 + Math.Clamp(dirty, 0f, 1f) * 0.25f) * dT);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteFracturedExtremityActive(Character human, Affliction?[] gSnap, uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str;
@@ -1294,7 +1322,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteDislocationActive(uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str;
@@ -1335,7 +1363,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecutePlasterCastActive(Character human, string affID, LimbType limb, float dT)
     {
         float str = GetLimbStrengthFast(Slots.PlasterCast, limb, affID);
@@ -1362,7 +1390,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteGangreneActive(Character human, string affID, LimbType limb, float dT)
     {
         float str = GetLimbStrengthFast(Slots.Gangrene, limb, affID);
@@ -1387,7 +1415,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBandagedActive(uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str;
@@ -1474,7 +1502,7 @@ public partial class NTHuman
         SetFloatStatFast(FloatStat.SpeedMultiplier, GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.9f);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBandagedDirtyActive(uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float woundDamage;
@@ -1530,7 +1558,7 @@ public partial class NTHuman
         SetFloatStatFast(FloatStat.SpeedMultiplier, GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.9f);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteIcedActive(uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str = GetLimbStrengthFast(Slots.Iced, limb, affID);
@@ -1550,7 +1578,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteInfectedWoundActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         float str;
@@ -1655,7 +1683,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteForeignBodyActive(Character human, uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         bool resolved = TryResolveStandardLimbHealthIndex(limb, out int healthIndex, out _);
@@ -1738,7 +1766,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteOpenWoundActive(
         Affliction?[] gSnap,
         uint[] gGen,
@@ -1830,7 +1858,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteBluntTraumaActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, LimbType limb, float dT)
     {
         if (TryResolveStandardLimbHealthIndex(limb, out int healthIndex, out _))
@@ -1873,7 +1901,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteAlkalosisActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1903,7 +1931,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteAcidosisActive(string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1944,7 +1972,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteSepsisActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (GetBoolStatFast(BoolStat.Stasis)) return;
@@ -1987,7 +2015,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteHypoventilationActive(Affliction?[] gSnap, uint[] gGen, uint gen, string affID, float dT)
     {
         if (SnapGlobalStrength(gSnap, gGen, gen, Slots.RespiratoryArrest) > 0f)
@@ -2013,7 +2041,7 @@ public partial class NTHuman
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     private void ExecuteConcussionActive(string affID, float dT)
     {
         AddGlobalAfflictionFast(Slots.Concussion, affID, -0.01f * dT);

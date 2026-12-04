@@ -254,7 +254,7 @@ internal static class NTPerfCache
     internal static bool AllBuiltinConstantsDefault;
     private static bool waveHookFlagsValid;
 
-    private static Func<Dictionary<TKey, TValue>, int>? BuildDictIntFieldGetter<TKey, TValue>(string fieldName)
+    internal static Func<Dictionary<TKey, TValue>, int>? BuildDictIntFieldGetter<TKey, TValue>(string fieldName)
         where TKey : notnull
     {
         try
@@ -434,7 +434,7 @@ internal static class NTPerfCache
         entriesByAllSlot[allSlotId] = entry;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static void EnsureCachesFreshForCycle()
     {
         AfflictionPrefab? sentinel = sentinelEffectsPrefab;
@@ -989,7 +989,7 @@ internal static class NTPerfCache
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static int GetAllPrefabSlotId(AfflictionPrefab prefab)
     {
         if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
@@ -1000,7 +1000,7 @@ internal static class NTPerfCache
         return CreatePrefabInfoBasicSlow(prefab).AllSlotId;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static AfflictionPrefabInfo GetPrefabInfoUnchecked(AfflictionPrefab prefab)
     {
         if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
@@ -1504,7 +1504,7 @@ internal static class NTPerfCache
         return compiled;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     internal static Affliction InstantiateFast(in StringAfflictionEntry entry, float strength, Character? source)
     {
         AfflictionPrefab prefab = entry.Prefab!;
@@ -1868,6 +1868,7 @@ internal static class NTPerfCache
             : 1f - charHealth.Character.GetAbilityResistance(prefab);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static float GetResistanceFromListFast(
         CharacterHealth charHealth,
         List<Affliction> resistanceAfflictions,
@@ -2902,6 +2903,7 @@ internal static class NTPerfCache
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         internal static CycleHookFlags ComputeDamageCycleHookFlags(IEventService? service)
         {
             const CycleHookFlags ConservativeHumanUpdateFlags =
@@ -2966,6 +2968,7 @@ internal static class NTPerfCache
             return flags;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         internal static CycleHookFlags ComputeCycleHookFlags(IEventService? service)
         {
             CycleHookFlags flags = CycleHookFlags.None;

@@ -15,6 +15,85 @@ public static class OnDamaged
     private static readonly Identifier DeepDivingLargeId = NTPerfCache.GetIdentifier("deepdivinglarge");
     private static readonly Identifier SmallItemId = NTPerfCache.GetIdentifier("smallitem");
 
+    private static readonly Func<Dictionary<string, Action<Character, float, LimbType>>, int>? onDamagedDictVersionGetter =
+        NTPerfCache.BuildDictIntFieldGetter<string, Action<Character, float, LimbType>>("_version");
+    private static Action<Character, float, LimbType>?[] onDamagedByAllSlot = Array.Empty<Action<Character, float, LimbType>?>();
+    private static int cachedOnDamagedDictVer = -1;
+    private static int cachedOnDamagedCount = -1;
+    private static int cachedOnDamagedAllSlotEpoch = -1;
+    private static bool cachedOnDamagedComplete;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+    private static Action<Character, float, LimbType>?[]? GetOnDamagedDispatchTable(out bool complete)
+    {
+        Func<Dictionary<string, Action<Character, float, LimbType>>, int>? verGetter = onDamagedDictVersionGetter;
+        if (verGetter == null)
+        {
+            complete = false;
+            return null;
+        }
+
+        int ver = verGetter(OnDamagedMethods);
+        int count = OnDamagedMethods.Count;
+        int epoch = NTPerfCache.AllSlotEpoch;
+        if (ver != cachedOnDamagedDictVer || count != cachedOnDamagedCount || epoch != cachedOnDamagedAllSlotEpoch)
+        {
+            RebuildOnDamagedDispatchTable(ver, count, epoch);
+        }
+
+        complete = cachedOnDamagedComplete;
+        return onDamagedByAllSlot;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RebuildOnDamagedDispatchTable(int ver, int count, int epoch)
+    {
+        bool allResolved = true;
+        Action<Character, float, LimbType>?[] table = onDamagedByAllSlot;
+        if (table.Length > 0)
+        {
+            Array.Clear(table, 0, table.Length);
+        }
+
+        if (count > 0)
+        {
+            foreach (KeyValuePair<string, Action<Character, float, LimbType>> kvp in OnDamagedMethods)
+            {
+                AfflictionPrefab? prefab = NTPerfCache.GetAfflictionPrefab(kvp.Key);
+                if (prefab == null)
+                {
+                    allResolved = false;
+                    continue;
+                }
+
+                int slot = NTPerfCache.GetAllPrefabSlotId(prefab);
+                if (slot < 0)
+                {
+                    allResolved = false;
+                    continue;
+                }
+
+                if (slot >= table.Length)
+                {
+                    int newLen = table.Length == 0 ? Math.Max(NTPerfCache.AllSlotCount, 256) : table.Length;
+                    while (newLen <= slot)
+                    {
+                        newLen *= 2;
+                    }
+                    Array.Resize(ref table, newLen);
+                }
+
+                table[slot] = kvp.Value;
+            }
+        }
+
+        onDamagedByAllSlot = table;
+        cachedOnDamagedDictVer = ver;
+        cachedOnDamagedCount = count;
+        cachedOnDamagedAllSlotEpoch = epoch;
+        cachedOnDamagedComplete = allResolved;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static NTHuman? ResolveNTHuman(Character character)
     {
@@ -82,6 +161,7 @@ public static class OnDamaged
     /// <param name="Armor">Item ID of worn armor.</param>
     /// <param name="Strength">Amount of Strength of the Concussion Affliction.</param>
     /// <returns></returns>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static float GetCalculatedConcussionReduction(Item Armor, float Strength)
     {
         if (Armor == null)
@@ -167,6 +247,7 @@ public static class OnDamaged
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Override_ApplyDamage(
         CharacterHealth __instance,
         Limb hitLimb,
@@ -218,18 +299,40 @@ public static class OnDamaged
             // Run the method corresponding to the identifier (if it exists)
             int affCount = Afflictions.Count;
             LimbType hitLimbType = hitLimb.type;
+            Action<Character, float, LimbType>?[]? dispatchTable = GetOnDamagedDispatchTable(out bool dispatchComplete);
             for (int i = 0; i < affCount; i++)
             {
                 Affliction affliction = Afflictions[i];
                 AfflictionPrefab prefab = affliction.Prefab;
-                string Identifier = prefab.Identifier.Value;
+                Action<Character, float, LimbType>? method = null;
+                if (dispatchTable != null)
+                {
+                    int slot = NTPerfCache.GetAllPrefabSlotId(prefab);
+                    if ((uint)slot < (uint)dispatchTable.Length)
+                    {
+                        method = dispatchTable[slot];
+                        if (method == null && !dispatchComplete)
+                        {
+                            OnDamaged.OnDamagedMethods.TryGetValue(prefab.Identifier.Value, out method);
+                        }
+                    }
+                    else
+                    {
+                        OnDamaged.OnDamagedMethods.TryGetValue(prefab.Identifier.Value, out method);
+                    }
+                }
+                else
+                {
+                    OnDamaged.OnDamagedMethods.TryGetValue(prefab.Identifier.Value, out method);
+                }
 
-                if (OnDamaged.OnDamagedMethods.TryGetValue(Identifier, out var method))
+                if (method != null)
                 {
                     float Resistance = ntHuman != null
                         ? ntHuman.GetResistanceInCycle(__instance, prefab, hitLimbType)
                         : NTPerfCache.GetResistanceFast(__instance, prefab, hitLimbType);
-                    float Strength = ((float)HF.NormalizeDouble((double)affliction.Strength * (1f - Resistance)));
+                    double rawStrength = (double)affliction.Strength * (1f - Resistance);
+                    float Strength = double.IsFinite(rawStrength) ? (float)rawStrength : 0f;
                     method(character, Strength, hitLimbType);
                 }
             }
@@ -274,12 +377,16 @@ public static class OnDamaged
     {
         try
         {
+            NTPerfCache.EnsureCachesFreshForCycle();
+            GetOnDamagedDispatchTable(out _);
+
             const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
             const BindingFlags InstFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
             Type onDamagedType = typeof(OnDamaged);
             PrepareMethodSafe(onDamagedType.GetMethod(nameof(Override_ApplyDamage), StaticFlags));
             PrepareMethodSafe(onDamagedType.GetMethod(nameof(Override_DamageLimb), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(GetOnDamagedDispatchTable), StaticFlags));
             PrepareMethodSafe(onDamagedType.GetMethod(nameof(GetCalculatedConcussionReduction), StaticFlags));
             PrepareMethodSafe(onDamagedType.GetMethod(nameof(GunshotWound), StaticFlags));
             PrepareMethodSafe(onDamagedType.GetMethod(nameof(ExplosionDamage), StaticFlags));
@@ -302,26 +409,60 @@ public static class OnDamaged
             PrepareMethodSafe(hfType.GetMethod(nameof(HF.SpawnItemAtCharacter), StaticFlags));
             PrepareMethodSafe(hfType.GetMethod(nameof(HF.GetItemInOuterWearFast), StaticFlags));
             PrepareMethodSafe(hfType.GetMethod(nameof(HF.GetItemInHeadWearFast), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.GetItemInProstheticSlotFast), StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("SetAfflictionLimbCore", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("AddAfflictionLimbCore", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("ApplyAfflictionFastInCycle", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("SetGlobalAfflictionInCycle", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("AddGlobalAfflictionInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("SetLimbAfflictionInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("AddLimbAfflictionInCycle", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("AddGlobalAfflictionResistedInCycle", StaticFlags));
             PrepareMethodSafe(hfType.GetMethod("SetGlobalAfflictionWithExistingInCycle", StaticFlags));
+            HF.PreJitAmputationHelpers();
 
             Type ntHumanType = typeof(NTHuman);
             PrepareMethodSafe(ntHumanType.GetMethod("BeginUpdateCycle", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("RefreshCycleState", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("EndUpdateCycle", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("GetResistanceInCycle", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("FlushVitalityIfDirty", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("RecordAfflictionInSnap", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("RefreshAfflictionSnapshot", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("UpdateStats", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("UpdateDefaultStatsFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("FetchAndUpdateAfflictionsFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("ExecuteAllUnseenDefaultConstantsFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("TryExecuteBuiltinConstFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("TryExecuteBuiltinActiveFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("PreHook", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("PostHook", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("SetGlobalAfflictionFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("AddGlobalAfflictionFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("SetLimbAfflictionFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("AddLimbAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("AddLimbAfflictionAtIndexFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("AddGlobalAfflictionResistedFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("HasLimbAfflictionFast", InstFlags));
             PrepareMethodSafe(ntHumanType.GetMethod("GetLimbStrengthFast", InstFlags));
+
+            Type huType = typeof(NTHumanUpdate);
+            PrepareMethodSafe(huType.GetMethod(nameof(NTHumanUpdate.ThinkUpdate), StaticFlags));
+            PrepareMethodSafe(huType.GetMethod("ExecuteHumanUpdate", StaticFlags));
+
+            Type perfType = typeof(NTPerfCache);
+            PrepareMethodSafe(perfType.GetMethod("InstantiateFast", StaticFlags));
+            PrepareMethodSafe(perfType.GetMethod("GetAllPrefabSlotId", StaticFlags));
+            PrepareMethodSafe(perfType.GetMethod("GetPrefabInfoUnchecked", StaticFlags));
+            PrepareMethodSafe(perfType.GetMethod("GetResistanceFromListFast", StaticFlags));
+            PrepareMethodSafe(perfType.GetMethod("ComputeDamageCycleHookFlags", StaticFlags));
+            PrepareMethodSafe(perfType.GetMethod("ComputeCycleHookFlags", StaticFlags));
+            Type? hookInspectorType = perfType.GetNestedType("EventHookInspector", BindingFlags.NonPublic);
+            if (hookInspectorType != null)
+            {
+                PrepareMethodSafe(hookInspectorType.GetMethod("ComputeDamageCycleHookFlags", StaticFlags));
+                PrepareMethodSafe(hookInspectorType.GetMethod("ComputeCycleHookFlags", StaticFlags));
+            }
 
             PrepareMethodSafe(typeof(CharacterInventory).GetMethod("GetItemInLimbSlot", InstFlags));
             PrepareMethodSafe(typeof(AchievementManager).GetMethod("OnAfflictionReceived", StaticFlags));
@@ -358,6 +499,7 @@ public static class OnDamaged
     }
 
     // Causes Foreign Bodies, Rib Fractures, Pneumothorax, Tamponade, Internal Bleeding, Fractures, Neurotrauma
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void GunshotWound(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -476,6 +618,7 @@ public static class OnDamaged
     }
 
     // Causes Foreign Bodies, Rib Fractures, Pneumothorax, Internal Bleeding, Fractures
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ExplosionDamage(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -576,6 +719,7 @@ public static class OnDamaged
     }
 
     // Causes Rib Fractures, Pneumothorax, Internal Bleeding, Concussion, Fractures
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void BiteWounds(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -647,6 +791,7 @@ public static class OnDamaged
     }
 
     // Causes Rib Fractures, Pneumothorax, Tamponade, Internal Bleeding, Fractures
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Lacerations(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -712,6 +857,7 @@ public static class OnDamaged
     }
 
     // Causes Rib Fractures, Organ Damage, Pneumothorax, Concussion, Fractures, Neurotrauma
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void BluntTrauma(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -811,6 +957,7 @@ public static class OnDamaged
     }
 
     // Causes Rib Fractures, Organ Damage, Pneumothorax, Concussion, Fractures
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void InternalDamage(Character Character, float Strength, LimbType LimbType)
     {
         // Normalize just in case
@@ -896,6 +1043,7 @@ public static class OnDamaged
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FallOffChair(NTHuman NTCharacter, Character Character, double Strength, double MinimumStrength = 20)
     {
         // TODO: make it work
