@@ -47,6 +47,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\Afflictions\AfflictionFunctionality.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\Afflictions\AfflictionData.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\NTHuman.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\NTHuman.FastPaths.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\Items\ItemFunctionality.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\Items\ItemData.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SharedSource\Components\Stats\StatFunctionality.cs" />

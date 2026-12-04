@@ -178,9 +178,20 @@ namespace Neurotrauma
         /// </summary>
         /// <param name="GivenLimbType">LimbType to check.</param>
         /// <returns>True if it is an extremity, else False.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool LimbIsExtremity(LimbType GivenLimbType)
         {
             return GivenLimbType != LimbType.Torso && GivenLimbType != LimbType.Head;
+        }
+
+        internal static bool HasPendingDeferredWork;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void UpdateHasPendingDeferredWork()
+        {
+            HasPendingDeferredWork = pendingArmLocks.Count > 0
+                || pendingPositionItemSpawns.Count > 0
+                || pendingCharacterItemSpawns.Count > 0;
         }
 
         private static readonly Identifier ArmLockId = NTPerfCache.GetIdentifier("armlock");
@@ -213,6 +224,7 @@ namespace Neurotrauma
             }
 
             pendingArmLocksDrain.Clear();
+            UpdateHasPendingDeferredWork();
         }
 
         internal static void ClearPendingArmLocks()
@@ -221,6 +233,7 @@ namespace Neurotrauma
             {
                 pendingArmLocks.Clear();
             }
+            UpdateHasPendingDeferredWork();
         }
 
         /// <summary>
@@ -256,6 +269,7 @@ namespace Neurotrauma
             if (Entity.Spawner == null)
             {
                 pendingArmLocks.Add((Character, IsLeft));
+                HasPendingDeferredWork = true;
                 return;
             }
 
@@ -438,6 +452,27 @@ namespace Neurotrauma
             return GetCharacterInventorySlot(Character, 2);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Item? GetItemInHeadWearFast(Character? character)
+        {
+            if (character?.Inventory is CharacterInventory ci
+                && ci.slots != null
+                && ci.SlotTypes != null
+                && ci.SlotTypes.Length > 2
+                && ci.SlotTypes[2] == InvSlotType.Head
+                && ci.slots.Length > 2)
+            {
+                var slot = ci.slots[2];
+                if (slot != null && slot.items.Count > 0)
+                {
+                    return slot.items[0];
+                }
+                return null;
+            }
+
+            return character?.Inventory != null ? GetItemInHeadWear(character) : null;
+        }
+
         /// <summary>
         /// Checks the HeadSet inventory slot of a character for an item.
         /// </summary>
@@ -563,6 +598,7 @@ namespace Neurotrauma
         /// <param name="Min">Minimum value</param>
         /// <param name="Max">Maximum value</param>
         /// <returns>Float within the given range.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public static float RandomRange(float Min, float Max)
         {
             return Min + (float)Random.NextDouble() * (Max - Min);
@@ -573,6 +609,7 @@ namespace Neurotrauma
         /// </summary>
         /// <param name="Chance">Numerical value to denote chance; i.e. 0.5 = 50%.</param>
         /// <returns>True if the chance check passed; else False.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public static bool Chance(float Chance)
         {
             return Random.NextDouble() < Chance;
@@ -584,20 +621,17 @@ namespace Neurotrauma
         /// <param name="Value"></param>
         /// <param name="Out"></param>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public static float BoolToNum(bool Value, float Out = 1)
         {
-            if (Value)
-            {
-                return Out;
-            }
-
-            return 0;
+            return Value ? Out : 0f;
         }
 
         /// <summary>
         /// Checks if the game is currently paused. Multiplayer instances can never be paused.
         /// </summary>
         /// <returns>True if the game is paused, else False.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool GameIsPaused()
         {
 #if SERVER
@@ -611,6 +645,7 @@ namespace Neurotrauma
         /// Checkes to see if a level is running.
         /// </summary>
         /// <returns>True if in a level, else false.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool InGame()
         {
 #if SERVER
@@ -827,6 +862,8 @@ namespace Neurotrauma
 
                 pendingCharacterItemSpawnsDrain.Clear();
             }
+
+            UpdateHasPendingDeferredWork();
         }
 
         internal static void ClearPendingItemSpawns()
@@ -839,6 +876,7 @@ namespace Neurotrauma
             {
                 pendingCharacterItemSpawns.Clear();
             }
+            UpdateHasPendingDeferredWork();
         }
 
         internal static void SpawnItemAtCharacter(string itemIdentifier, Character target)
@@ -850,6 +888,7 @@ namespace Neurotrauma
             if (Entity.Spawner == null)
             {
                 pendingCharacterItemSpawns.Add((itemIdentifier, target));
+                HasPendingDeferredWork = true;
                 return;
             }
 
@@ -870,6 +909,7 @@ namespace Neurotrauma
             if (Entity.Spawner == null)
             {
                 pendingPositionItemSpawns.Add((ItemIdentifier, Position));
+                HasPendingDeferredWork = true;
                 return;
             }
 
@@ -878,6 +918,7 @@ namespace Neurotrauma
                 if (Entity.Spawner == null)
                 {
                     pendingPositionItemSpawns.Add((ItemIdentifier, Position));
+                    HasPendingDeferredWork = true;
                     return;
                 }
 
@@ -1538,18 +1579,27 @@ namespace Neurotrauma
                 if (strengthChanged)
                 {
                     existing.Strength = clampedStrength;
+                    if (clampedStrength > 0f && entry.HotGroupBits != 0u)
+                    {
+                        activeHuman.MarkHotGroupBits(entry.HotGroupBits);
+                    }
                 }
                 if (ReferenceEquals(existing, charHealth.stunAffliction))
                 {
                     target.SetStun(clampedStrength, allowStunDecrease: true, isNetworkMessage: true);
                 }
-                existing.Duration = prefab.Duration;
-                if (aggressor != null)
+                if (existing.Duration != prefab.Duration)
+                {
+                    existing.Duration = prefab.Duration;
+                }
+                if (aggressor != null && !ReferenceEquals(existing.Source, aggressor))
                 {
                     existing.Source = aggressor;
                 }
 
-                if (entry.HasResistanceEffects && clampedStrength >= prefab.ActivationThreshold)
+                if (entry.HasResistanceEffects
+                    && clampedStrength >= prefab.ActivationThreshold
+                    && existing.GetActiveEffect() is { ResistanceFor.IsDefaultOrEmpty: false })
                 {
                     activeHuman.MarkHasResistanceAffliction();
                 }
@@ -1583,10 +1633,15 @@ namespace Neurotrauma
             activeHuman.RecordAfflictionInSnap(
                 charHealth,
                 entry.AllSlotId,
+                entry.LimbSlotId,
+                entry.HotGroupBits,
                 prefab,
                 added,
                 realLimb,
+                lh,
                 entry.HasResistanceEffects,
+                entry.CanDecreaseOrParalyzeVitality,
+                entry.CanGrantAbilityFlags,
                 dictAppendedAtEnd);
 
             if (entry.AffectsVitality)
@@ -1621,13 +1676,24 @@ namespace Neurotrauma
 
                     if (added != null)
                     {
+                        CharacterHealth.LimbHealth? lh = null;
+                        if (entry.Prefab.LimbSpecific)
+                        {
+                            charHealth.afflictions.TryGetValue(added, out lh);
+                        }
+
                         activeHuman.RecordAfflictionInSnap(
                             charHealth,
                             entry.AllSlotId,
+                            entry.LimbSlotId,
+                            entry.HotGroupBits,
                             entry.Prefab,
                             added,
                             realLimb,
+                            lh,
                             entry.HasResistanceEffects,
+                            entry.CanDecreaseOrParalyzeVitality,
+                            entry.CanGrantAbilityFlags,
                             dictAppendedAtEnd: false);
                         return;
                     }
@@ -1637,12 +1703,20 @@ namespace Neurotrauma
                 return;
             }
 
-            if (existing != null
-                && entry.HasResistanceEffects
-                && entry.Prefab != null
-                && existing.Strength >= entry.Prefab.ActivationThreshold)
+            if (existing != null)
             {
-                activeHuman.MarkHasResistanceAffliction();
+                if (existing.Strength > 0f && entry.HotGroupBits != 0u)
+                {
+                    activeHuman.MarkHotGroupBits(entry.HotGroupBits);
+                }
+
+                if (entry.HasResistanceEffects
+                    && entry.Prefab != null
+                    && existing.Strength >= entry.Prefab.ActivationThreshold
+                    && existing.GetActiveEffect() is { ResistanceFor.IsDefaultOrEmpty: false })
+                {
+                    activeHuman.MarkHasResistanceAffliction();
+                }
             }
         }
 
@@ -2025,7 +2099,7 @@ namespace Neurotrauma
                 }
             }
 
-            float resistance = activeHuman.GetResistanceInCycle(charHealth, prefab, LimbType.Torso);
+            float resistance = activeHuman.GetResistanceInCycleUnchecked(charHealth, prefab, LimbType.Torso);
             if (resistance >= 1f)
             {
                 return;
@@ -2165,7 +2239,7 @@ namespace Neurotrauma
             if (activeHuman != null)
             {
                 existing = Prefab.LimbSpecific
-                    ? activeHuman.GetLimbSnapByPrefab(charHealth, entry.AllSlotId, Prefab, RealLimb)
+                    ? activeHuman.GetLimbSnapByPrefabCompact(charHealth, entry.LimbSlotId, Prefab, RealLimb)
                     : activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
             }
             else
@@ -2202,7 +2276,7 @@ namespace Neurotrauma
             }
 
             float Resistance = activeHuman != null
-                ? activeHuman.GetResistanceInCycle(charHealth, Prefab, GivenLimbType)
+                ? activeHuman.GetResistanceInCycleUnchecked(charHealth, Prefab, GivenLimbType)
                 : NTPerfCache.GetResistanceFast(charHealth, Prefab, GivenLimbType);
             if (Resistance >= 1f)
             {
@@ -2304,14 +2378,15 @@ namespace Neurotrauma
                         && (uint)RealLimb.HealthIndex < 6u)
                     {
                         activeHuman.EnsureSnapshotSynced(reduceHealth);
+                        int healthIndex = RealLimb.HealthIndex;
 
                         bool hasTypeMatchOnLimb = false;
-                        int[]? typeMatchSlots = entry.TypeMatchAllSlotIds;
-                        if (typeMatchSlots != null)
+                        int[]? typeMatchLimbSlots = entry.TypeMatchLimbSlotIds;
+                        if (typeMatchLimbSlots != null)
                         {
-                            for (int i = 0; i < typeMatchSlots.Length; i++)
+                            for (int i = 0; i < typeMatchLimbSlots.Length; i++)
                             {
-                                if (activeHuman.GetLimbSnapBySlot(reduceHealth, typeMatchSlots[i], RealLimb) != null)
+                                if (activeHuman.GetLimbSnapByCompactSlotUnchecked(typeMatchLimbSlots[i], healthIndex) != null)
                                 {
                                     hasTypeMatchOnLimb = true;
                                     break;
@@ -2321,7 +2396,7 @@ namespace Neurotrauma
 
                         if (!hasTypeMatchOnLimb)
                         {
-                            Affliction? existingReduce = activeHuman.GetLimbSnapBySlot(reduceHealth, entry.AllSlotId, RealLimb);
+                            Affliction? existingReduce = activeHuman.GetLimbSnapByCompactSlotUnchecked(entry.LimbSlotId, healthIndex);
                             if (existingReduce == null)
                             {
                                 return;
@@ -2388,7 +2463,7 @@ namespace Neurotrauma
             if (activeHuman != null)
             {
                 existing = Prefab.LimbSpecific
-                    ? activeHuman.GetLimbSnapByPrefab(charHealth, entry.AllSlotId, Prefab, RealLimb)
+                    ? activeHuman.GetLimbSnapByPrefabCompact(charHealth, entry.LimbSlotId, Prefab, RealLimb)
                     : activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
 
                 if (entry.CanFastWrite
@@ -2881,6 +2956,7 @@ namespace Neurotrauma
         /// <param name="DamageValue">Current organ damage amount.</param>
         /// <param name="NoMaxStrength">Should the maximum amount of damage be uncapped?</param>
         /// <returns>Amended damage value as a double.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float OrganDamageCalc(NTHuman C, float DamageValue, float deltaTime,bool NoMaxStrength = false)
         {
             if (DamageValue >= 99 && !(NoMaxStrength))
@@ -2900,6 +2976,7 @@ namespace Neurotrauma
         /// <param name="C">The character whose organs are changed.</param>
         /// <param name="DamageValue">Current organ damage amount.</param>
         /// <returns>Amended damage value as a double.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float KidneyDamageCalc(NTHuman C, float DamageValue, float deltaTime)
         {
             if (DamageValue >= 99)

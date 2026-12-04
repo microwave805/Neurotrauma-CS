@@ -378,6 +378,7 @@ namespace Neurotrauma
             Tags.SetTag("mult", MultiplierIdentifier, CurrentMultiplier * Multiplier);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float GetMultiplier(NTHuman? Character, string MultiplierIdentifier)
         {
             if (Character == null) return 1f;

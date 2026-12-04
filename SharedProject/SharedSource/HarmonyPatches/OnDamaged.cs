@@ -266,6 +266,95 @@ public static class OnDamaged
         OnDamagedMethods["lacerations"] = Lacerations;
         OnDamagedMethods["blunttrauma"] = BluntTrauma;
         OnDamagedMethods["internaldamage"] = InternalDamage;
+
+        PreJitCombatHandlers();
+    }
+
+    private static void PreJitCombatHandlers()
+    {
+        try
+        {
+            const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            const BindingFlags InstFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            Type onDamagedType = typeof(OnDamaged);
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(Override_ApplyDamage), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(Override_DamageLimb), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(GetCalculatedConcussionReduction), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(GunshotWound), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(ExplosionDamage), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(BiteWounds), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(Lacerations), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(BluntTrauma), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(InternalDamage), StaticFlags));
+            PrepareMethodSafe(onDamagedType.GetMethod(nameof(FallOffChair), StaticFlags));
+
+            Type hfType = typeof(HF);
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.AmputateLimbAndGenerateItem), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.AmputateLimb), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.BreakLimb), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.DislocateLimb), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.ArteryCutLimb), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.LimbIsBroken), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.LimbIsDislocated), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.LimbIsAmputated), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.LimbToProstheticSlot), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.SpawnItemAtCharacter), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.GetItemInOuterWearFast), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod(nameof(HF.GetItemInHeadWearFast), StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("SetAfflictionLimbCore", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("AddAfflictionLimbCore", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("ApplyAfflictionFastInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("SetGlobalAfflictionInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("AddGlobalAfflictionInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("AddGlobalAfflictionResistedInCycle", StaticFlags));
+            PrepareMethodSafe(hfType.GetMethod("SetGlobalAfflictionWithExistingInCycle", StaticFlags));
+
+            Type ntHumanType = typeof(NTHuman);
+            PrepareMethodSafe(ntHumanType.GetMethod("BeginUpdateCycle", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("EndUpdateCycle", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("FlushVitalityIfDirty", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("RecordAfflictionInSnap", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("SetGlobalAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("AddGlobalAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("SetLimbAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("AddLimbAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("AddGlobalAfflictionResistedFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("HasLimbAfflictionFast", InstFlags));
+            PrepareMethodSafe(ntHumanType.GetMethod("GetLimbStrengthFast", InstFlags));
+
+            PrepareMethodSafe(typeof(CharacterInventory).GetMethod("GetItemInLimbSlot", InstFlags));
+            PrepareMethodSafe(typeof(AchievementManager).GetMethod("OnAfflictionReceived", StaticFlags));
+            PrepareMethodSafe(typeof(AchievementManager).GetMethod("OnAfflictionRemoved", StaticFlags));
+            PrepareMethodSafe(typeof(MedicalClinic).GetMethod("OnAfflictionCountChanged", StaticFlags));
+
+            foreach (MethodInfo m in typeof(LuaCsTimer).GetMethods(InstFlags))
+            {
+                if (m.Name == "Wait")
+                {
+                    PrepareMethodSafe(m);
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void PrepareMethodSafe(MethodInfo? method)
+    {
+        if (method == null)
+        {
+            return;
+        }
+
+        try
+        {
+            RuntimeHelpers.PrepareMethod(method.MethodHandle);
+        }
+        catch
+        {
+        }
     }
 
     // Causes Foreign Bodies, Rib Fractures, Pneumothorax, Tamponade, Internal Bleeding, Fractures, Neurotrauma
@@ -278,12 +367,13 @@ public static class OnDamaged
 
         // Deal with Multipliers
         NTHuman? NTCharacter = ResolveNTHuman(Character);
+        bool hasTags = NTCharacter != null && NTCharacter.Tags.Tags.Count > 0;
 
-        float FractureChance = NTC.GetMultiplier(NTCharacter, "anyfracturechance") * NTConfig.Hot.FractureChance;
-        float PneumothoraxChance = NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") * NTConfig.Hot.PneumothoraxChance;
-        float TamponadeChance = NTC.GetMultiplier(NTCharacter, "tamponadechance") * NTConfig.Hot.TamponadeChance;
-        float AmputationChance = NTC.GetMultiplier(NTCharacter, "traumamputatechance") * NTConfig.Hot.TraumaticAmputationChance;
-        float ForeignBodyMultiplier = NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier");
+        float FractureChance = (hasTags ? NTC.GetMultiplier(NTCharacter, "anyfracturechance") : 1f) * NTConfig.Hot.FractureChance;
+        float PneumothoraxChance = (hasTags ? NTC.GetMultiplier(NTCharacter, "pneumothoraxchance") : 1f) * NTConfig.Hot.PneumothoraxChance;
+        float TamponadeChance = (hasTags ? NTC.GetMultiplier(NTCharacter, "tamponadechance") : 1f) * NTConfig.Hot.TamponadeChance;
+        float AmputationChance = (hasTags ? NTC.GetMultiplier(NTCharacter, "traumamputatechance") : 1f) * NTConfig.Hot.TraumaticAmputationChance;
+        float ForeignBodyMultiplier = hasTags ? NTC.GetMultiplier(NTCharacter, "foreignbodymultiplier") : 1f;
 
         // Torso-specific injuries
         if (Strength >= 1 && LimbType == LimbType.Torso)
@@ -428,10 +518,10 @@ public static class OnDamaged
             // Concussion (Armor-Reduced)
             if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f)))
             {
-                var OuterClothes = HF.GetItemInOuterWear(Character);
-                var HeadWear = HF.GetItemInHeadWear(Character);
+                var OuterClothes = HF.GetItemInOuterWearFast(Character);
+                var HeadWear = HF.GetItemInHeadWearFast(Character);
 
-                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
+                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes!, 10f) - GetCalculatedConcussionReduction(HeadWear!, 10f), 0f);
 
                 AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
@@ -522,10 +612,10 @@ public static class OnDamaged
             // Concussion (Armor-Reduced)
             if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f)))
             {
-                var OuterClothes = HF.GetItemInOuterWear(Character);
-                var HeadWear = HF.GetItemInHeadWear(Character);
+                var OuterClothes = HF.GetItemInOuterWearFast(Character);
+                var HeadWear = HF.GetItemInHeadWearFast(Character);
 
-                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
+                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes!, 10f) - GetCalculatedConcussionReduction(HeadWear!, 10f), 0f);
 
                 AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
@@ -662,10 +752,10 @@ public static class OnDamaged
             // Concussion (Armor-Reduced)
             if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f)))
             {
-                var OuterClothes = HF.GetItemInOuterWear(Character);
-                var HeadWear = HF.GetItemInHeadWear(Character);
+                var OuterClothes = HF.GetItemInOuterWearFast(Character);
+                var HeadWear = HF.GetItemInHeadWearFast(Character);
 
-                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
+                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes!, 10f) - GetCalculatedConcussionReduction(HeadWear!, 10f), 0f);
 
                 AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }
@@ -759,10 +849,10 @@ public static class OnDamaged
             // Concussion (Armor-Reduced)
             if (Strength >= 15 && HF.Chance(Math.Min(Strength / 60f, 0.7f)))
             {
-                var OuterClothes = HF.GetItemInOuterWear(Character);
-                var HeadWear = HF.GetItemInHeadWear(Character);
+                var OuterClothes = HF.GetItemInOuterWearFast(Character);
+                var HeadWear = HF.GetItemInHeadWearFast(Character);
 
-                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes, 10f) - GetCalculatedConcussionReduction(HeadWear, 10f), 0f);
+                float Reduction = Math.Max(10f - GetCalculatedConcussionReduction(OuterClothes!, 10f) - GetCalculatedConcussionReduction(HeadWear!, 10f), 0f);
 
                 AddResisted(NTCharacter, Character, NTPerfCache.WellKnownSlots.Concussion, "concussion", Reduction);
             }

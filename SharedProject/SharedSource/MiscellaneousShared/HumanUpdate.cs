@@ -44,11 +44,30 @@ public class NTHumanUpdate
     private static int waveCursor = 0;
     private static int waveTotalTicks = 0;
     private static int wavePrioMask = 0;
+    private static int nextWorkTick = 0;
+    private static int nextIdleStopTick = 0;
     private static bool waveUpdateMonsters = false;
     private static bool waveActive = false;
 
     private static readonly Identifier BloodlossId = NTPerfCache.GetIdentifier("bloodloss");
     private static readonly Identifier OxygenLowId = NTPerfCache.GetIdentifier("oxygenlow");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void UpdateNextWorkTick()
+    {
+        int count = waveCharacters.Count;
+        if (count == 0 || waveCursor >= count || !NTConfig.Hot.Calculations)
+        {
+            nextWorkTick = UpdateIntervalHigh + 1;
+            nextIdleStopTick = UpdateIntervalHigh;
+        }
+        else
+        {
+            int workTick = (int)(((long)(waveCursor + 1) * waveTotalTicks + count - 1) / count);
+            nextWorkTick = workTick;
+            nextIdleStopTick = workTick < UpdateIntervalHigh ? workTick : UpdateIntervalHigh;
+        }
+    }
 
     private static void ClearWaveState()
     {
@@ -59,6 +78,8 @@ public class NTHumanUpdate
         waveCursor = 0;
         waveTotalTicks = 0;
         wavePrioMask = 0;
+        nextWorkTick = 0;
+        nextIdleStopTick = 0;
         waveUpdateMonsters = false;
         waveActive = false;
     }
@@ -77,6 +98,7 @@ public class NTHumanUpdate
 
         if (!NTConfig.Hot.Calculations)
         {
+            UpdateNextWorkTick();
             return;
         }
 
@@ -114,6 +136,8 @@ public class NTHumanUpdate
                 waveCharacters.Add(character);
             }
         }
+
+        UpdateNextWorkTick();
     }
 
     private static List<AfflictionPriority> FillEventPriorities(int prioMask)
@@ -142,15 +166,21 @@ public class NTHumanUpdate
             {
                 ClearWaveState();
             }
-            HF.ClearPendingArmLocks();
-            HF.ClearPendingItemSpawns();
+            if (HF.HasPendingDeferredWork)
+            {
+                HF.ClearPendingArmLocks();
+                HF.ClearPendingItemSpawns();
+            }
             return;
         }
 
         if (HF.GameIsPaused()) return;
 
-        HF.FlushPendingArmLocks();
-        HF.FlushPendingItemSpawns();
+        if (HF.HasPendingDeferredWork)
+        {
+            HF.FlushPendingArmLocks();
+            HF.FlushPendingItemSpawns();
+        }
 
         if (TickHigh == 0 && TickMedium == 0 && TickLow == 0 && TickMonster == 0)
         {
@@ -166,6 +196,11 @@ public class NTHumanUpdate
         TickMedium++;
         TickLow++;
         TickMonster++;
+
+        if (waveActive && TickHigh < nextIdleStopTick)
+        {
+            return;
+        }
 
         if (waveActive && waveCursor < waveCharacters.Count && NTConfig.Hot.Calculations)
         {
@@ -203,6 +238,8 @@ public class NTHumanUpdate
                 {
                     NTPerfCache.UseWaveHookFlags = prevUseWaveHookFlags;
                 }
+
+                UpdateNextWorkTick();
             }
         }
 

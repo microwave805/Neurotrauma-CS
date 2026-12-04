@@ -7,7 +7,7 @@ namespace Neurotrauma;
 internal static class NTPerfCache
 {
     [Flags]
-    internal enum CycleHookFlags : byte
+    internal enum CycleHookFlags : ushort
     {
         None = 0,
         PreHook = 1 << 0,
@@ -18,7 +18,23 @@ internal static class NTPerfCache
         PostHook = 1 << 5,
         ApplyAffliction = 1 << 6,
         ReduceAffliction = 1 << 7,
-        All = 0xFF
+        RecalculateVitality = 1 << 8,
+        All = 0x1FF
+    }
+
+    [Flags]
+    internal enum HotGroupBits : uint
+    {
+        None = 0,
+        StatsBasic = 1u << 0,
+        BloodPressureInputs = 1u << 1,
+        IncreasedHeartrateInputs = 1u << 2,
+        NeurotraumaInputs = 1u << 3,
+        BurnInputs = 1u << 4,
+        GiveInAndStunInputs = 1u << 5,
+        OrganDamageAny = 1u << 6,
+        HypoxemiaInputs = 1u << 7,
+        WheelchairOrProne = 1u << 8
     }
 
     internal const ulong SeenGenStep = 1UL << 8;
@@ -29,10 +45,14 @@ internal static class NTPerfCache
     {
         public readonly AfflictionPrefab Prefab;
         public readonly int AllSlotId;
+        public readonly int LimbSlotId;
+        public readonly uint HotGroupBits;
         public readonly string IdString;
         public readonly LimbType NormalizedIndicatorLimb;
         public int EffectsCount;
         public bool CanGrantResistance;
+        public bool CanDecreaseOrParalyzeVitality;
+        public bool CanGrantAbilityFlags;
         public NTAfflictions.NTAfflictionPrefab? NtPrefab;
         public int NtIndexEpoch;
         public int NtSlotId;
@@ -42,15 +62,23 @@ internal static class NTPerfCache
         public AfflictionPrefabInfo(
             AfflictionPrefab prefab,
             int allSlotId,
+            int limbSlotId,
+            uint hotGroupBits,
             int effectsCount,
-            bool canGrantResistance)
+            bool canGrantResistance,
+            bool canDecreaseOrParalyzeVitality,
+            bool canGrantAbilityFlags)
         {
             Prefab = prefab;
             AllSlotId = allSlotId;
+            LimbSlotId = limbSlotId;
+            HotGroupBits = hotGroupBits;
             IdString = prefab.Identifier.Value;
             NormalizedIndicatorLimb = NormalizeLimbTypeFast(prefab.IndicatorLimb);
             EffectsCount = effectsCount;
             CanGrantResistance = canGrantResistance;
+            CanDecreaseOrParalyzeVitality = canDecreaseOrParalyzeVitality;
+            CanGrantAbilityFlags = canGrantAbilityFlags;
             NtIndexEpoch = -1;
             NtSlotId = -1;
             ConstIndex = -1;
@@ -63,41 +91,65 @@ internal static class NTPerfCache
         public readonly AfflictionPrefab? Prefab;
         public readonly Func<AfflictionPrefab, float, Affliction>? CustomCtorFactory;
         public readonly int[]? TypeMatchAllSlotIds;
+        public readonly int[]? TypeMatchLimbSlotIds;
         public readonly int AllSlotId;
+        public readonly int LimbSlotId;
+        public readonly uint HotGroupBits;
         public readonly int EffectsCount;
+        public readonly float MaxStrength;
         public readonly bool AffectsVitality;
+        public readonly bool CanDecreaseOrParalyzeVitality;
+        public readonly bool CanGrantAbilityFlags;
         public readonly bool HasResistanceEffects;
         public readonly bool TargetsHuman;
         public readonly bool CanFastWrite;
         public readonly bool UsesStandardAfflictionCtor;
         public readonly bool IsStunType;
+        public readonly bool IsUltraFastSimpleGlobal;
+        public readonly bool IsUltraFastSimpleLimb;
 
         public StringAfflictionEntry(
             Identifier identifier,
             AfflictionPrefab? prefab,
             Func<AfflictionPrefab, float, Affliction>? customCtorFactory,
             int[]? typeMatchAllSlotIds,
+            int[]? typeMatchLimbSlotIds,
             int allSlotId,
+            int limbSlotId,
+            uint hotGroupBits,
             int effectsCount,
+            float maxStrength,
             bool affectsVitality,
+            bool canDecreaseOrParalyzeVitality,
+            bool canGrantAbilityFlags,
             bool hasResistanceEffects,
             bool targetsHuman,
             bool canFastWrite,
             bool usesStandardAfflictionCtor,
-            bool isStunType)
+            bool isStunType,
+            bool isUltraFastSimpleGlobal,
+            bool isUltraFastSimpleLimb)
         {
             Identifier = identifier;
             Prefab = prefab;
             CustomCtorFactory = customCtorFactory;
             TypeMatchAllSlotIds = typeMatchAllSlotIds;
+            TypeMatchLimbSlotIds = typeMatchLimbSlotIds;
             AllSlotId = allSlotId;
+            LimbSlotId = limbSlotId;
+            HotGroupBits = hotGroupBits;
             EffectsCount = effectsCount;
+            MaxStrength = maxStrength;
             AffectsVitality = affectsVitality;
+            CanDecreaseOrParalyzeVitality = canDecreaseOrParalyzeVitality;
+            CanGrantAbilityFlags = canGrantAbilityFlags;
             HasResistanceEffects = hasResistanceEffects;
             TargetsHuman = targetsHuman;
             CanFastWrite = canFastWrite;
             UsesStandardAfflictionCtor = usesStandardAfflictionCtor;
             IsStunType = isStunType;
+            IsUltraFastSimpleGlobal = isUltraFastSimpleGlobal;
+            IsUltraFastSimpleLimb = isUltraFastSimpleLimb;
         }
     }
 
@@ -183,8 +235,14 @@ internal static class NTPerfCache
         BuildDictIntFieldGetter<Affliction, CharacterHealth.LimbHealth>("_freeCount");
     private static readonly Func<Dictionary<string, int>, int>? stringIntDictVersionGetter =
         BuildDictIntFieldGetter<string, int>("_version");
+    private static readonly Func<List<KeyValuePair<string, LimbType>>, int>? kvpListVersionGetter =
+        BuildListIntFieldGetter<KeyValuePair<string, LimbType>>("_version");
     private static int allSlotCount;
+    private static int limbSlotCount;
+    private static int[] allSlotToLimbSlot = Array.Empty<int>();
     private static int allSlotEpoch = 1;
+    private static AfflictionPrefab? sentinelEffectsPrefab;
+    private static int syncedSentinelEffectsCount = -1;
     private static bool typeMatchIndexBuilt;
     private static int syncedPrefabsCount = -1;
     private static int vitalityListVersion;
@@ -193,6 +251,7 @@ internal static class NTPerfCache
 
     internal static CycleHookFlags WaveHookFlags;
     internal static bool UseWaveHookFlags;
+    internal static bool AllBuiltinConstantsDefault;
     private static bool waveHookFlagsValid;
 
     private static Func<Dictionary<TKey, TValue>, int>? BuildDictIntFieldGetter<TKey, TValue>(string fieldName)
@@ -216,6 +275,40 @@ internal static class NTPerfCache
         {
             return null;
         }
+    }
+
+    private static Func<List<T>, int>? BuildListIntFieldGetter<T>(string fieldName)
+    {
+        try
+        {
+            Type listType = typeof(List<T>);
+            FieldInfo? field = listType.GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null || field.FieldType != typeof(int))
+            {
+                return null;
+            }
+
+            ParameterExpression listParam = Expression.Parameter(listType, "list");
+            return Expression.Lambda<Func<List<T>, int>>(
+                Expression.Field(listParam, field),
+                listParam).Compile();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static bool HasKvpListVersionGetter
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => kvpListVersionGetter != null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetKvpListVersion(List<KeyValuePair<string, LimbType>> list)
+    {
+        return kvpListVersionGetter != null ? kvpListVersionGetter(list) : -1;
     }
 
     internal static bool HasAfflictionsDictVersionGetter
@@ -258,6 +351,37 @@ internal static class NTPerfCache
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => allSlotCount;
+    }
+
+    internal static int LimbSlotCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => limbSlotCount;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetLimbSlotId(int allSlotId)
+    {
+        int[] map = allSlotToLimbSlot;
+        return (uint)allSlotId < (uint)map.Length ? map[allSlotId] : -1;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void StoreLimbSlotMapping(int allSlotId, int limbSlotId)
+    {
+        if (allSlotId >= allSlotToLimbSlot.Length)
+        {
+            int newLen = allSlotToLimbSlot.Length == 0 ? 256 : allSlotToLimbSlot.Length;
+            while (newLen <= allSlotId)
+            {
+                newLen *= 2;
+            }
+            int oldLen = allSlotToLimbSlot.Length;
+            Array.Resize(ref allSlotToLimbSlot, newLen);
+            Array.Fill(allSlotToLimbSlot, -1, oldLen, newLen - oldLen);
+        }
+
+        allSlotToLimbSlot[allSlotId] = limbSlotId;
     }
 
     internal static int AllSlotEpoch
@@ -313,9 +437,71 @@ internal static class NTPerfCache
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EnsureCachesFreshForCycle()
     {
+        AfflictionPrefab? sentinel = sentinelEffectsPrefab;
+        if (sentinel != null && (sentinel.effects?.Count ?? -1) != syncedSentinelEffectsCount)
+        {
+            OnSentinelEffectsCountChanged(sentinel);
+        }
+
         EnsureVitalityCacheFresh();
         WellKnownSlots.EnsureFresh();
         WellKnownSymptoms.EnsureFresh();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void OnSentinelEffectsCountChanged(AfflictionPrefab sentinel)
+    {
+        syncedSentinelEffectsCount = sentinel.effects?.Count ?? -1;
+        prefabAffectsVitality.Clear();
+        stringAfflictionCache.Clear();
+        if (entriesByAllSlot.Length > 0)
+        {
+            Array.Clear(entriesByAllSlot, 0, entriesByAllSlot.Length);
+        }
+        allSlotEpoch++;
+        WellKnownSlots.Invalidate();
+    }
+
+    internal static void RefreshAllBuiltinConstantsDefault()
+    {
+        NTAfflictionIndex.EnsureFresh();
+        ConstantEntry[] constants = NTAfflictionIndex.Constants;
+        if (constants.Length != 16 || NTAfflictionIndex.HasDuplicateConstant)
+        {
+            AllBuiltinConstantsDefault = false;
+            return;
+        }
+
+        for (int i = 0; i < 16; i++)
+        {
+            ref readonly ConstantEntry c = ref constants[i];
+            NTAfflictions.NTAfflictionPrefab p = c.Prefab;
+            int expectedDelay = i == 1 ? 2 : 0;
+            float expectedDefault = (i == 11 || i == 13) ? 100f : 0f;
+            bool expectedLimbSpecific = i == 10;
+
+            if (c.BuiltinConstKind != (byte)(i + 1)
+                || !ReferenceEquals(p.UpdateAction, p.BuiltinDefaultAction)
+                || p.Delay != expectedDelay
+                || p.DefaultStrength != expectedDefault
+                || p.LimbSpecific != expectedLimbSpecific
+                || p.DelayLimbUpdates)
+            {
+                AllBuiltinConstantsDefault = false;
+                return;
+            }
+
+            if (!expectedLimbSpecific && !c.HasXmlPrefab)
+            {
+                if (!NTAfflictionIndex.TryResolveConstantIndicatorLimb(i, out _))
+                {
+                    AllBuiltinConstantsDefault = false;
+                    return;
+                }
+            }
+        }
+
+        AllBuiltinConstantsDefault = true;
     }
 
     internal static class WellKnownSlots
@@ -617,6 +803,12 @@ internal static class NTPerfCache
             TriggerSymComa = ResolveSlot("triggersym_coma");
             TriggerSymCardiacArrest = ResolveSlot("triggersym_cardiacarrest");
 
+            WellKnownLimbSlots.RebuildFromWellKnownSlots();
+
+            AfflictionPrefab? sentinel = GetAfflictionPrefab("bloodloss") ?? GetAfflictionPrefab("internaldamage");
+            sentinelEffectsPrefab = sentinel;
+            syncedSentinelEffectsCount = sentinel?.effects?.Count ?? -1;
+
             syncedEpoch = allSlotEpoch;
             syncedPrefabsCount = AfflictionPrefab.Prefabs.prefabs.Count;
         }
@@ -624,6 +816,62 @@ internal static class NTPerfCache
         private static int ResolveSlot(string id)
         {
             return TryGetStringAfflictionEntry(id, out StringAfflictionEntry entry) ? entry.AllSlotId : -1;
+        }
+    }
+
+    internal static class WellKnownLimbSlots
+    {
+        public static int Burn = -1;
+        public static int FirstDegreeBurn = -1;
+        public static int SecondDegreeBurn = -1;
+        public static int ThirdDegreeBurn = -1;
+        public static int Bleeding = -1;
+        public static int Bandaged = -1;
+        public static int BandagedDirty = -1;
+        public static int Ointmented = -1;
+        public static int Iced = -1;
+        public static int Tourniqueted = -1;
+        public static int PlasterCast = -1;
+        public static int Dislocation = -1;
+        public static int FracturedExtremity = -1;
+        public static int Lacerations = -1;
+        public static int GunshotWound = -1;
+        public static int BiteWounds = -1;
+        public static int ExplosionDamage = -1;
+        public static int BluntTrauma = -1;
+        public static int InfectedWound = -1;
+        public static int ForeignBody = -1;
+        public static int InternalDamage = -1;
+        public static int Inflammation = -1;
+        public static int Gangrene = -1;
+        public static int StimulatedBoneGrowth = -1;
+
+        internal static void RebuildFromWellKnownSlots()
+        {
+            Burn = GetLimbSlotId(WellKnownSlots.Burn);
+            FirstDegreeBurn = GetLimbSlotId(WellKnownSlots.FirstDegreeBurn);
+            SecondDegreeBurn = GetLimbSlotId(WellKnownSlots.SecondDegreeBurn);
+            ThirdDegreeBurn = GetLimbSlotId(WellKnownSlots.ThirdDegreeBurn);
+            Bleeding = GetLimbSlotId(WellKnownSlots.Bleeding);
+            Bandaged = GetLimbSlotId(WellKnownSlots.Bandaged);
+            BandagedDirty = GetLimbSlotId(WellKnownSlots.BandagedDirty);
+            Ointmented = GetLimbSlotId(WellKnownSlots.Ointmented);
+            Iced = GetLimbSlotId(WellKnownSlots.Iced);
+            Tourniqueted = GetLimbSlotId(WellKnownSlots.Tourniqueted);
+            PlasterCast = GetLimbSlotId(WellKnownSlots.PlasterCast);
+            Dislocation = GetLimbSlotId(WellKnownSlots.Dislocation);
+            FracturedExtremity = GetLimbSlotId(WellKnownSlots.FracturedExtremity);
+            Lacerations = GetLimbSlotId(WellKnownSlots.Lacerations);
+            GunshotWound = GetLimbSlotId(WellKnownSlots.GunshotWound);
+            BiteWounds = GetLimbSlotId(WellKnownSlots.BiteWounds);
+            ExplosionDamage = GetLimbSlotId(WellKnownSlots.ExplosionDamage);
+            BluntTrauma = GetLimbSlotId(WellKnownSlots.BluntTrauma);
+            InfectedWound = GetLimbSlotId(WellKnownSlots.InfectedWound);
+            ForeignBody = GetLimbSlotId(WellKnownSlots.ForeignBody);
+            InternalDamage = GetLimbSlotId(WellKnownSlots.InternalDamage);
+            Inflammation = GetLimbSlotId(WellKnownSlots.Inflammation);
+            Gangrene = GetLimbSlotId(WellKnownSlots.Gangrene);
+            StimulatedBoneGrowth = GetLimbSlotId(WellKnownSlots.StimulatedBoneGrowth);
         }
     }
 
@@ -770,12 +1018,79 @@ internal static class NTPerfCache
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private static uint ComputeHotGroupBits(string id)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            return 0u;
+        }
+
+        return id.ToLowerInvariant() switch
+        {
+            "stasis" => (uint)HotGroupBits.StatsBasic,
+            "anesthesia" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.GiveInAndStunInputs),
+            "drunk" => (uint)HotGroupBits.StatsBasic,
+            "analgesia" => (uint)HotGroupBits.StatsBasic,
+            "dislocation" => (uint)HotGroupBits.StatsBasic,
+            "fracturedextremity" => (uint)HotGroupBits.StatsBasic,
+            "forceprone" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.WheelchairOrProne),
+            "afthiamine" => (uint)HotGroupBits.StatsBasic,
+            "sepsis" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.IncreasedHeartrateInputs | HotGroupBits.NeurotraumaInputs),
+            "hypoxemia" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.IncreasedHeartrateInputs | HotGroupBits.NeurotraumaInputs | HotGroupBits.HypoxemiaInputs),
+            "radiationsickness" => (uint)HotGroupBits.StatsBasic,
+            "liverdamage" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.NeurotraumaInputs | HotGroupBits.OrganDamageAny),
+            "afstreptokinase" => (uint)HotGroupBits.StatsBasic,
+            "bloodloss" => (uint)HotGroupBits.StatsBasic,
+            "opiatewithdrawal" => (uint)HotGroupBits.StatsBasic,
+            "chemwithdrawal" => (uint)HotGroupBits.StatsBasic,
+            "alcoholwithdrawal" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs),
+            "fibrillation" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs),
+            "cardiacarrest" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs),
+            "lungdamage" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.OrganDamageAny),
+            "lungremoved" => (uint)HotGroupBits.StatsBasic,
+            "spinalcordinjury" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.GiveInAndStunInputs),
+            "vomiting" => (uint)HotGroupBits.StatsBasic,
+            "nausea_nt" => (uint)HotGroupBits.StatsBasic,
+            "opiateoverdose" => (uint)HotGroupBits.StatsBasic,
+            "afadrenaline" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs),
+            "stimulatedbonegrowth" => (uint)HotGroupBits.StatsBasic,
+            "burn" => (uint)(HotGroupBits.StatsBasic | HotGroupBits.BurnInputs),
+            "firstdegreeburn" => (uint)HotGroupBits.BurnInputs,
+            "seconddegreeburn" => (uint)HotGroupBits.BurnInputs,
+            "thirddegreeburn" => (uint)HotGroupBits.BurnInputs,
+            "tamponade" => (uint)HotGroupBits.BloodPressureInputs,
+            "afpressuredrug" => (uint)(HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs),
+            "afsaline" => (uint)HotGroupBits.BloodPressureInputs,
+            "afringerssolution" => (uint)HotGroupBits.BloodPressureInputs,
+            "kidneydamage" => (uint)(HotGroupBits.BloodPressureInputs | HotGroupBits.NeurotraumaInputs | HotGroupBits.OrganDamageAny),
+            "traumaticshock" => (uint)(HotGroupBits.BloodPressureInputs | HotGroupBits.IncreasedHeartrateInputs | HotGroupBits.NeurotraumaInputs),
+            "heartdamage" => (uint)HotGroupBits.OrganDamageAny,
+            "heartremoved" => (uint)HotGroupBits.IncreasedHeartrateInputs,
+            "acidosis" => (uint)HotGroupBits.IncreasedHeartrateInputs,
+            "pneumothorax" => (uint)(HotGroupBits.IncreasedHeartrateInputs | HotGroupBits.HypoxemiaInputs),
+            "increasedheartrate" => (uint)HotGroupBits.IncreasedHeartrateInputs,
+            "aorticrupture" => (uint)HotGroupBits.IncreasedHeartrateInputs,
+            "neurotrauma" => (uint)HotGroupBits.NeurotraumaInputs,
+            "stroke" => (uint)HotGroupBits.NeurotraumaInputs,
+            "unconsciousness" => (uint)(HotGroupBits.GiveInAndStunInputs | HotGroupBits.WheelchairOrProne),
+            "givein" => (uint)HotGroupBits.GiveInAndStunInputs,
+            "onwheelchair" => (uint)HotGroupBits.WheelchairOrProne,
+            _ => 0u
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static AfflictionPrefabInfo CreatePrefabInfoBasicSlow(AfflictionPrefab prefab)
     {
         int slot = allSlotCount++;
+        int limbSlot = prefab.LimbSpecific ? limbSlotCount++ : -1;
+        StoreLimbSlotMapping(slot, limbSlot);
+        uint hotGroupBits = ComputeHotGroupBits(prefab.Identifier.Value);
         int effectsCount = prefab.effects?.Count ?? -1;
         bool canGrantResistance = ComputeCanGrantResistance(prefab, effectsCount);
-        var info = new AfflictionPrefabInfo(prefab, slot, effectsCount, canGrantResistance);
+        bool canDecreaseOrParalyzeVitality = ComputeCanDecreaseOrParalyzeVitality(prefab, effectsCount);
+        bool canGrantAbilityFlags = ComputeCanGrantAbilityFlags(prefab, effectsCount);
+        var info = new AfflictionPrefabInfo(prefab, slot, limbSlot, hotGroupBits, effectsCount, canGrantResistance, canDecreaseOrParalyzeVitality, canGrantAbilityFlags);
         prefabInfoMap[prefab] = info;
         return info;
     }
@@ -793,8 +1108,19 @@ internal static class NTPerfCache
     {
         if (info.EffectsCount != effectsCount)
         {
+            bool prevRes = info.CanGrantResistance;
+            bool prevVit = info.CanDecreaseOrParalyzeVitality;
+            bool prevFlags = info.CanGrantAbilityFlags;
             info.CanGrantResistance = ComputeCanGrantResistance(prefab, effectsCount);
+            info.CanDecreaseOrParalyzeVitality = ComputeCanDecreaseOrParalyzeVitality(prefab, effectsCount);
+            info.CanGrantAbilityFlags = ComputeCanGrantAbilityFlags(prefab, effectsCount);
             info.EffectsCount = effectsCount;
+            if (prevRes != info.CanGrantResistance
+                || prevVit != info.CanDecreaseOrParalyzeVitality
+                || prevFlags != info.CanGrantAbilityFlags)
+            {
+                allSlotEpoch++;
+            }
         }
 
         if (info.NtIndexEpoch != NTAfflictionIndex.IndexEpoch)
@@ -978,13 +1304,80 @@ internal static class NTPerfCache
     {
         if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
         {
+            bool prevRes = info.CanGrantResistance;
+            bool prevVit = info.CanDecreaseOrParalyzeVitality;
+            bool prevFlags = info.CanGrantAbilityFlags;
             bool canGrant = ComputeCanGrantResistance(prefab, effectsCount);
             info.CanGrantResistance = canGrant;
+            info.CanDecreaseOrParalyzeVitality = ComputeCanDecreaseOrParalyzeVitality(prefab, effectsCount);
+            info.CanGrantAbilityFlags = ComputeCanGrantAbilityFlags(prefab, effectsCount);
             info.EffectsCount = effectsCount;
+            if (prevRes != info.CanGrantResistance
+                || prevVit != info.CanDecreaseOrParalyzeVitality
+                || prevFlags != info.CanGrantAbilityFlags)
+            {
+                allSlotEpoch++;
+            }
             return canGrant;
         }
 
         return CreatePrefabInfoBasicSlow(prefab).CanGrantResistance;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ComputeCanDecreaseOrParalyzeVitality(AfflictionPrefab prefab, int effectsCount)
+    {
+        if (prefab.AfflictionType == AfflictionPrefab.ParalysisType)
+        {
+            return true;
+        }
+
+        List<AfflictionPrefab.Effect>? effects = prefab.effects;
+        if (effects == null)
+        {
+            return true;
+        }
+
+        if (effectsCount == 0)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < effectsCount; i++)
+        {
+            AfflictionPrefab.Effect effect = effects[i];
+            if (effect.MinVitalityDecrease != 0f || effect.MaxVitalityDecrease != 0f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ComputeCanGrantAbilityFlags(AfflictionPrefab prefab, int effectsCount)
+    {
+        List<AfflictionPrefab.Effect>? effects = prefab.effects;
+        if (effects == null)
+        {
+            return true;
+        }
+
+        if (effectsCount == 0)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < effectsCount; i++)
+        {
+            if (effects[i].AfflictionAbilityFlags != AbilityFlags.None)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -998,23 +1391,6 @@ internal static class NTPerfCache
 
         if (effectsCount == 0)
         {
-            ContentXElement? config = prefab.configElement;
-            if (config == null)
-            {
-                return true;
-            }
-
-            foreach (ContentXElement child in config.Elements())
-            {
-                if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!string.IsNullOrEmpty(child.GetAttributeString("resistancefor", "")))
-                    {
-                        return true;
-                    }
-                }
-            }
-
             return false;
         }
 
@@ -1158,14 +1534,22 @@ internal static class NTPerfCache
                 null,
                 null,
                 null,
+                null,
                 -1,
                 -1,
+                0u,
+                -1,
+                0f,
                 affectsVitality: true,
+                canDecreaseOrParalyzeVitality: true,
+                canGrantAbilityFlags: true,
                 hasResistanceEffects: true,
                 targetsHuman: false,
                 canFastWrite: false,
                 usesStandardAfflictionCtor: false,
-                isStunType: false);
+                isStunType: false,
+                isUltraFastSimpleGlobal: false,
+                isUltraFastSimpleLimb: false);
             return false;
         }
 
@@ -1197,23 +1581,35 @@ internal static class NTPerfCache
                 null,
                 null,
                 null,
+                null,
                 -1,
                 -1,
+                0u,
+                -1,
+                0f,
                 affectsVitality: true,
+                canDecreaseOrParalyzeVitality: true,
+                canGrantAbilityFlags: true,
                 hasResistanceEffects: true,
                 targetsHuman: false,
                 canFastWrite: false,
                 usesStandardAfflictionCtor: false,
-                isStunType: false);
+                isStunType: false,
+                isUltraFastSimpleGlobal: false,
+                isUltraFastSimpleLimb: false);
             return false;
         }
 
         EnsureTypeMatchIndexBuilt();
 
-        int effectsCount = prefab.effects?.Count ?? -1;
-        int allSlotId = GetAllPrefabSlotId(prefab);
+        AfflictionPrefabInfo info = GetPrefabInfoUnchecked(prefab);
+        int effectsCount = info.EffectsCount;
+        int allSlotId = info.AllSlotId;
+        int limbSlotId = info.LimbSlotId;
         bool affectsVitality = AffectsVitality(prefab, id);
-        bool hasResistance = PrefabCanGrantResistance(prefab);
+        bool canDecreaseOrParalyzeVitality = info.CanDecreaseOrParalyzeVitality;
+        bool canGrantAbilityFlags = info.CanGrantAbilityFlags;
+        bool hasResistance = info.CanGrantResistance;
 
         bool targetsHuman;
         Identifier[]? targetSpecies = prefab.TargetSpecies;
@@ -1241,25 +1637,68 @@ internal static class NTPerfCache
 
         ConstructorInfo? ctor = prefab.constructor;
         bool usesStandardAfflictionCtor = ctor?.DeclaringType == typeof(Affliction);
+        bool isHuskType = ctor?.DeclaringType != null && typeof(AfflictionHusk).IsAssignableFrom(ctor.DeclaringType);
         Func<AfflictionPrefab, float, Affliction>? customCtorFactory = usesStandardAfflictionCtor
             ? null
             : GetOrCompileCustomCtorFactory(ctor);
 
+        bool isUltraFastSimpleBase = canFastWrite
+            && prefab.Duration == 0f
+            && !isStunType
+            && !hasResistance
+            && !isHuskType;
+        bool isUltraFastSimpleGlobal = isUltraFastSimpleBase && !prefab.LimbSpecific;
+        bool isUltraFastSimpleLimb = isUltraFastSimpleBase && prefab.LimbSpecific && limbSlotId >= 0;
+
         typeMatchSlotsByType.TryGetValue(identifier, out int[]? typeMatchAllSlotIds);
+        int[]? typeMatchLimbSlotIds = null;
+        if (typeMatchAllSlotIds != null)
+        {
+            int limbMatchCount = 0;
+            for (int i = 0; i < typeMatchAllSlotIds.Length; i++)
+            {
+                if (GetLimbSlotId(typeMatchAllSlotIds[i]) >= 0)
+                {
+                    limbMatchCount++;
+                }
+            }
+
+            if (limbMatchCount > 0)
+            {
+                typeMatchLimbSlotIds = new int[limbMatchCount];
+                int dst = 0;
+                for (int i = 0; i < typeMatchAllSlotIds.Length; i++)
+                {
+                    int ls = GetLimbSlotId(typeMatchAllSlotIds[i]);
+                    if (ls >= 0)
+                    {
+                        typeMatchLimbSlotIds[dst++] = ls;
+                    }
+                }
+            }
+        }
 
         entry = new StringAfflictionEntry(
             identifier,
             prefab,
             customCtorFactory,
             typeMatchAllSlotIds,
+            typeMatchLimbSlotIds,
             allSlotId,
+            limbSlotId,
+            info.HotGroupBits,
             effectsCount,
+            prefab.MaxStrength,
             affectsVitality,
+            canDecreaseOrParalyzeVitality,
+            canGrantAbilityFlags,
             hasResistance,
             targetsHuman,
             canFastWrite,
             usesStandardAfflictionCtor,
-            isStunType);
+            isStunType,
+            isUltraFastSimpleGlobal,
+            isUltraFastSimpleLimb);
 
         stringAfflictionCache[id] = entry;
         StoreEntryBySlot(allSlotId, in entry);
@@ -1621,10 +2060,18 @@ internal static class NTPerfCache
         typeMatchSlotsByType.Clear();
         typeMatchIndexBuilt = false;
         syncedPrefabsCount = -1;
+        sentinelEffectsPrefab = null;
+        syncedSentinelEffectsCount = -1;
         allSlotCount = 0;
+        limbSlotCount = 0;
+        if (allSlotToLimbSlot.Length > 0)
+        {
+            Array.Fill(allSlotToLimbSlot, -1);
+        }
         allSlotEpoch++;
         vitalityListVersion++;
         waveHookFlagsValid = false;
+        AllBuiltinConstantsDefault = false;
         WellKnownSlots.Invalidate();
         WellKnownSymptoms.Invalidate();
         NTAfflictionIndex.Invalidate();
@@ -1648,6 +2095,7 @@ internal static class NTPerfCache
     {
         WaveHookFlags = EventHookInspector.ComputeCycleHookFlags(service);
         waveHookFlagsValid = true;
+        RefreshAllBuiltinConstantsDefault();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1914,12 +2362,14 @@ internal static class NTPerfCache
             int count = registry.Count;
             var slots = count > 0 ? new SlotEntry[count] : Array.Empty<SlotEntry>();
             int nextSlot = 0;
+            int nextSymptomBit = 0;
 
             foreach (var kvp in registry)
             {
                 string id = kvp.Key;
                 NTAfflictions.NTAfflictionPrefab ntPrefab = kvp.Value;
                 ntPrefab.SlotId = nextSlot;
+                ntPrefab.SymptomBit = ntPrefab.Symptom ? nextSymptomBit++ : -1;
 
                 Identifier identifier = GetIdentifier(id);
                 AfflictionPrefab? xmlPrefab = GetAfflictionPrefab(id);
@@ -2022,6 +2472,7 @@ internal static class NTPerfCache
             builtRegistryCount = registry.Count;
             builtConstCount = constList.Count;
             indexEpoch++;
+            RefreshAllBuiltinConstantsDefault();
         }
     }
 
@@ -2054,11 +2505,20 @@ internal static class NTPerfCache
         private static readonly MethodInfo? miAddAffliction;
         private static readonly MethodInfo? miReduceAfflictionOnLimb;
         private static readonly MethodInfo? miReduceMatchingAfflictions;
+        private static readonly MethodInfo? miRecalculateVitality;
+        private static readonly MethodInfo? miCalculateVitality;
         private static readonly bool harmonyMethodsResolved;
         private static readonly bool harmonyReduceMethodsResolved;
+        private static readonly bool harmonyVitalityMethodsResolved;
         private static readonly Func<ConcurrentDictionary<IEventService, IEventService>, bool>? dispatchersAreAllBucketsEmpty;
+        private static readonly Func<object, bool>? subscribersOuterIsEmpty;
+        private static readonly Func<object, bool>? legacyOuterIsEmpty;
+        private static readonly Func<object, bool>? aliasOuterIsEmpty;
         private static readonly Func<object, bool>? subscribersBucketIsEmpty;
         private static readonly Func<object, bool>? legacyBucketIsEmpty;
+        private static readonly Func<object, bool>? patcherRegIsEmpty;
+        private static readonly Func<object, bool>? patcherPrefixIsEmpty;
+        private static readonly Func<object, bool>? patcherPostfixIsEmpty;
 
         private static readonly Dictionary<string, object> eventNameKeyCache = new(StringComparer.Ordinal);
 
@@ -2074,6 +2534,7 @@ internal static class NTPerfCache
         private static bool harmonyChecked;
         private static bool harmonyHasThirdPartyPatch;
         private static bool harmonyHasReduceAfflictionPatch;
+        private static bool harmonyHasRecalculateVitalityPatch;
         private static int harmonyCheckedPatcherWatermark = -1;
 
         static EventHookInspector()
@@ -2120,6 +2581,18 @@ internal static class NTPerfCache
                     null,
                     new[] { typeof(float), typeof(ActionType?), typeof(Character) },
                     null);
+                miRecalculateVitality = healthType.GetMethod(
+                    "RecalculateVitality",
+                    AnyInst,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                miCalculateVitality = healthType.GetMethod(
+                    "CalculateVitality",
+                    AnyInst,
+                    null,
+                    Type.EmptyTypes,
+                    null);
 
                 harmonyMethodsResolved = miApplyAffliction != null
                     && miAddLimbAfflictionLimb != null
@@ -2129,6 +2602,9 @@ internal static class NTPerfCache
                 harmonyReduceMethodsResolved = miReduceAfflictionOnLimb != null
                     && miReduceMatchingAfflictions != null;
 
+                harmonyVitalityMethodsResolved = miRecalculateVitality != null
+                    && miCalculateVitality != null;
+
                 Type eventServiceType = typeof(EventService);
                 subscribersField = eventServiceType.GetField("_subscribers", PrivInst);
                 legacySubscribersField = eventServiceType.GetField("_luaLegacyEventsSubscribers", PrivInst);
@@ -2137,6 +2613,9 @@ internal static class NTPerfCache
                 luaPatcherField = eventServiceType.GetField("_luaPatcher", PrivInst);
 
                 dispatchersAreAllBucketsEmpty = BuildTypedConcurrentDictAreAllBucketsEmpty<IEventService, IEventService>();
+                subscribersOuterIsEmpty = BuildOuterDictIsEmpty(subscribersField);
+                legacyOuterIsEmpty = BuildOuterDictIsEmpty(legacySubscribersField);
+                aliasOuterIsEmpty = BuildOuterDictIsEmpty(aliasEventFactoryField);
                 subscribersBucketIsEmpty = BuildBucketIsEmpty(subscribersField);
                 legacyBucketIsEmpty = BuildBucketIsEmpty(legacySubscribersField);
 
@@ -2159,6 +2638,9 @@ internal static class NTPerfCache
                     patcherRegisteredField = luaPatcherType.GetField("registeredPatches", PrivInst);
                     patcherCompatPrefixField = luaPatcherType.GetField("compatHookPrefixMethods", PrivInst);
                     patcherCompatPostfixField = luaPatcherType.GetField("compatHookPostfixMethods", PrivInst);
+                    patcherRegIsEmpty = BuildOuterDictIsEmpty(patcherRegisteredField);
+                    patcherPrefixIsEmpty = BuildOuterDictIsEmpty(patcherCompatPrefixField);
+                    patcherPostfixIsEmpty = BuildOuterDictIsEmpty(patcherCompatPostfixField);
                 }
 
                 if (subscribersField != null
@@ -2191,6 +2673,7 @@ internal static class NTPerfCache
                 reflectionReady = false;
                 harmonyMethodsResolved = false;
                 harmonyReduceMethodsResolved = false;
+                harmonyVitalityMethodsResolved = false;
             }
         }
 
@@ -2280,6 +2763,43 @@ internal static class NTPerfCache
                 return Expression.Lambda<Func<ConcurrentDictionary<TKey, TValue>, bool>>(
                     Expression.Call(dictParam, method),
                     dictParam).Compile();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Func<object, bool>? BuildOuterDictIsEmpty(FieldInfo? outerDictField)
+        {
+            try
+            {
+                if (outerDictField == null || !outerDictField.FieldType.IsGenericType)
+                {
+                    return null;
+                }
+
+                Type dictType = outerDictField.FieldType;
+                if (dictType.GetGenericTypeDefinition() != typeof(ConcurrentDictionary<,>))
+                {
+                    return null;
+                }
+
+                MethodInfo? method = dictType.GetMethod(
+                    "AreAllBucketsEmpty",
+                    BindingFlags.Instance | BindingFlags.NonPublic,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+                if (method == null || method.ReturnType != typeof(bool))
+                {
+                    return null;
+                }
+
+                ParameterExpression objParam = Expression.Parameter(typeof(object), "dict");
+                return Expression.Lambda<Func<object, bool>>(
+                    Expression.Call(Expression.Convert(objParam, dictType), method),
+                    objParam).Compile();
             }
             catch
             {
@@ -2410,6 +2930,11 @@ internal static class NTPerfCache
                 flags |= CycleHookFlags.ReduceAffliction;
             }
 
+            if (harmonyHasRecalculateVitalityPatch)
+            {
+                flags |= CycleHookFlags.RecalculateVitality;
+            }
+
             if ((flags & CycleHookFlags.ApplyAffliction) != 0)
             {
                 return flags;
@@ -2425,8 +2950,15 @@ internal static class NTPerfCache
                 return flags | CycleHookFlags.ApplyAffliction;
             }
 
-            if (HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty)
-                || HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty))
+            bool subsEmpty = subscribersOuterIsEmpty != null && subscribersOuterIsEmpty(cachedSubscribersDict!);
+            bool legacyEmpty = legacyOuterIsEmpty != null && legacyOuterIsEmpty(cachedLegacyDict!);
+            if (subsEmpty && legacyEmpty)
+            {
+                return flags;
+            }
+
+            if ((!subsEmpty && HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty))
+                || (!legacyEmpty && HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty)))
             {
                 flags |= CycleHookFlags.ApplyAffliction;
             }
@@ -2454,6 +2986,11 @@ internal static class NTPerfCache
                 flags |= CycleHookFlags.ReduceAffliction;
             }
 
+            if (harmonyHasRecalculateVitalityPatch)
+            {
+                flags |= CycleHookFlags.RecalculateVitality;
+            }
+
             const CycleHookFlags AllEventServiceHooks =
                 CycleHookFlags.PreHook
                 | CycleHookFlags.UpdateStats
@@ -2473,46 +3010,84 @@ internal static class NTPerfCache
                 return flags | AllEventServiceHooks;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(preHookKey!))
+            bool subsEmpty = subscribersOuterIsEmpty != null && subscribersOuterIsEmpty(cachedSubscribersDict!);
+            bool legacyEmpty = legacyOuterIsEmpty != null && legacyOuterIsEmpty(cachedLegacyDict!);
+            if (subsEmpty && legacyEmpty)
+            {
+                return flags;
+            }
+
+            bool aliasEmpty = cachedAliasDict == null || subsEmpty || (aliasOuterIsEmpty != null && aliasOuterIsEmpty(cachedAliasDict));
+
+            if (HasSubscribersForKeyFast(preHookKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.PreHook;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(updateStatsKey!))
+            if (HasSubscribersForKeyFast(updateStatsKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.UpdateStats;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(fetchAfflictionsKey!))
+            if (HasSubscribersForKeyFast(fetchAfflictionsKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.FetchAfflictions;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(updateAfflictionsKey!))
+            if (HasSubscribersForKeyFast(updateAfflictionsKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.UpdateAfflictions;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(updateSymptomsKey!))
+            if (HasSubscribersForKeyFast(updateSymptomsKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.UpdateSymptoms;
             }
 
-            if (HasSubscribersForKeyNoDispatchers(postHookKey!))
+            if (HasSubscribersForKeyFast(postHookKey!, subsEmpty, legacyEmpty, aliasEmpty))
             {
                 flags |= CycleHookFlags.PostHook;
             }
 
             if ((flags & CycleHookFlags.ApplyAffliction) == 0)
             {
-                if (HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty)
-                    || HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty))
+                if ((!subsEmpty && HasNonEmptyBucket(cachedSubscribersDict![applyAfflictionTypeKey!], subscribersBucketIsEmpty))
+                    || (!legacyEmpty && HasNonEmptyBucket(cachedLegacyDict![applyAfflictionStringKey!], legacyBucketIsEmpty)))
                 {
                     flags |= CycleHookFlags.ApplyAffliction;
                 }
             }
 
             return flags;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasSubscribersForKeyFast(object keyObj, bool subsEmpty, bool legacyEmpty, bool aliasEmpty)
+        {
+            if (!legacyEmpty && HasNonEmptyBucket(cachedLegacyDict![keyObj], legacyBucketIsEmpty))
+            {
+                return true;
+            }
+
+            if (!subsEmpty && HasNonEmptyBucket(cachedSubscribersDict![keyObj], subscribersBucketIsEmpty))
+            {
+                return true;
+            }
+
+            if (!aliasEmpty && aliasItem1Field != null)
+            {
+                object? aliasTuple = cachedAliasDict![keyObj];
+                if (aliasTuple != null)
+                {
+                    object? targetKey = aliasItem1Field.GetValue(aliasTuple);
+                    if (targetKey != null && HasNonEmptyBucket(cachedSubscribersDict![targetKey], subscribersBucketIsEmpty))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         internal static bool HasEventSubscribers(IEventService? service, string eventName)
@@ -2571,13 +3146,29 @@ internal static class NTPerfCache
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int GetCollectionCountFast(ICollection? coll, Func<object, bool>? fastIsEmpty)
+        {
+            if (coll == null)
+            {
+                return 0;
+            }
+
+            if (fastIsEmpty != null && fastIsEmpty(coll))
+            {
+                return 0;
+            }
+
+            return coll.Count;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int GetPatcherWatermark(IEventService? service)
         {
             if (reflectionReady && service is EventService eventService && EnsureServiceBound(eventService))
             {
-                return (cachedPatcherReg?.Count ?? 0)
-                    + (cachedPatcherPrefix?.Count ?? 0)
-                    + (cachedPatcherPostfix?.Count ?? 0);
+                return GetCollectionCountFast(cachedPatcherReg, patcherRegIsEmpty)
+                    + GetCollectionCountFast(cachedPatcherPrefix, patcherPrefixIsEmpty)
+                    + GetCollectionCountFast(cachedPatcherPostfix, patcherPostfixIsEmpty);
             }
 
             return 0;
@@ -2629,6 +3220,10 @@ internal static class NTPerfCache
             harmonyHasReduceAfflictionPatch = !harmonyReduceMethodsResolved
                 || HasAnyPatch(miReduceAfflictionOnLimb!)
                 || HasAnyPatch(miReduceMatchingAfflictions!);
+
+            harmonyHasRecalculateVitalityPatch = !harmonyVitalityMethodsResolved
+                || HasAnyPatch(miRecalculateVitality!)
+                || HasAnyPatch(miCalculateVitality!);
 
             harmonyCheckedPatcherWatermark = watermark;
             harmonyChecked = true;

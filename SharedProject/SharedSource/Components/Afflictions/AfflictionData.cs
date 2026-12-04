@@ -28,6 +28,67 @@ internal enum BuiltinConstKind : byte
     ForceProne = 16,
 }
 
+internal enum BuiltinActiveKind : byte
+{
+    None = 0,
+    OxygenLow = 1,
+    Drunk = 2,
+    RadiationSickness = 3,
+    RespiratoryArrest = 4,
+    FracturedRibs = 5,
+    FracturedNeck = 6,
+    FracturedSkull = 7,
+    OpiateOverdose = 8,
+    Tamponade = 9,
+    Fibrillation = 10,
+    CardiacArrest = 11,
+    InfectedCavity = 12,
+    Pneumothorax = 13,
+    Luabotomy = 14,
+    Stasis = 15,
+    OpiateWithdrawal = 16,
+    Coma = 17,
+    AfAdrenaline = 18,
+    AfThiamine = 19,
+    AfAntibiotics = 20,
+    TraumaticShock = 21,
+    InternalBleeding = 22,
+    BoneDamage = 23,
+    SuturedI = 24,
+    SuturedW = 25,
+    Bleeding = 26,
+    StimulatedBoneGrowth = 27,
+    FracturedExtremity = 28,
+    Dislocation = 29,
+    Tourniqueted = 30,
+    PlasterCast = 31,
+    Gangrene = 32,
+    Bandaged = 33,
+    BandagedDirty = 34,
+    Iced = 35,
+    Ointmented = 36,
+    InfectedWound = 37,
+    ForeignBody = 38,
+    Burn = 39,
+    Lacerations = 40,
+    GunshotWound = 41,
+    ExplosionDamage = 42,
+    BiteWounds = 43,
+    BluntTrauma = 44,
+    InternalDamage = 45,
+    Alkalosis = 46,
+    Acidosis = 47,
+    Sepsis = 48,
+    Vomiting = 49,
+    NauseaNt = 50,
+    ShortnessOfBreath = 51,
+    Hyperventilation = 52,
+    Hypoventilation = 53,
+    Concussion = 54,
+    Inflammation = 55,
+    Seizure = 56,
+}
+
 public class NTAfflictionsToAdd
 {
 
@@ -4632,6 +4693,75 @@ public class NTAfflictionsToAdd
             {
                 prefab.BuiltinConstKind = (byte)kind;
                 prefab.BuiltinDefaultAction = prefab.UpdateAction;
+            }
+            else
+            {
+                BuiltinActiveKind activeKind = prefab.ID switch
+                {
+                    "oxygenlow" => BuiltinActiveKind.OxygenLow,
+                    "drunk" => BuiltinActiveKind.Drunk,
+                    "radiationsickness" => BuiltinActiveKind.RadiationSickness,
+                    "respiratoryarrest" => BuiltinActiveKind.RespiratoryArrest,
+                    "fracturedribs" => BuiltinActiveKind.FracturedRibs,
+                    "fracturedneck" => BuiltinActiveKind.FracturedNeck,
+                    "fracturedskull" => BuiltinActiveKind.FracturedSkull,
+                    "opiateoverdose" => BuiltinActiveKind.OpiateOverdose,
+                    "tamponade" => BuiltinActiveKind.Tamponade,
+                    "fibrillation" => BuiltinActiveKind.Fibrillation,
+                    "cardiacarrest" => BuiltinActiveKind.CardiacArrest,
+                    "infectedcavity" => BuiltinActiveKind.InfectedCavity,
+                    "pneumothorax" => BuiltinActiveKind.Pneumothorax,
+                    "luabotomy" => BuiltinActiveKind.Luabotomy,
+                    "stasis" => BuiltinActiveKind.Stasis,
+                    "opiatewithdrawal" => BuiltinActiveKind.OpiateWithdrawal,
+                    "coma" => BuiltinActiveKind.Coma,
+                    "afadrenaline" => BuiltinActiveKind.AfAdrenaline,
+                    "afthiamine" => BuiltinActiveKind.AfThiamine,
+                    "afantibiotics" => BuiltinActiveKind.AfAntibiotics,
+                    "traumaticshock" => BuiltinActiveKind.TraumaticShock,
+                    "internalbleeding" => BuiltinActiveKind.InternalBleeding,
+                    "bonedamage" => BuiltinActiveKind.BoneDamage,
+                    "suturedi" => BuiltinActiveKind.SuturedI,
+                    "suturedw" => BuiltinActiveKind.SuturedW,
+                    "bleeding" => BuiltinActiveKind.Bleeding,
+                    "stimulatedbonegrowth" => BuiltinActiveKind.StimulatedBoneGrowth,
+                    "fracturedextremity" => BuiltinActiveKind.FracturedExtremity,
+                    "dislocation" => BuiltinActiveKind.Dislocation,
+                    "tourniqueted" => BuiltinActiveKind.Tourniqueted,
+                    "plastercast" => BuiltinActiveKind.PlasterCast,
+                    "gangrene" => BuiltinActiveKind.Gangrene,
+                    "bandaged" => BuiltinActiveKind.Bandaged,
+                    "bandageddirty" => BuiltinActiveKind.BandagedDirty,
+                    "iced" => BuiltinActiveKind.Iced,
+                    "ointmented" => BuiltinActiveKind.Ointmented,
+                    "infectedwound" => BuiltinActiveKind.InfectedWound,
+                    "foreignbody" => BuiltinActiveKind.ForeignBody,
+                    "burn" => BuiltinActiveKind.Burn,
+                    "lacerations" => BuiltinActiveKind.Lacerations,
+                    "gunshotwound" => BuiltinActiveKind.GunshotWound,
+                    "explosiondamage" => BuiltinActiveKind.ExplosionDamage,
+                    "bitewounds" => BuiltinActiveKind.BiteWounds,
+                    "blunttrauma" => BuiltinActiveKind.BluntTrauma,
+                    "internaldamage" => BuiltinActiveKind.InternalDamage,
+                    "alkalosis" => BuiltinActiveKind.Alkalosis,
+                    "acidosis" => BuiltinActiveKind.Acidosis,
+                    "sepsis" => BuiltinActiveKind.Sepsis,
+                    "vomiting" => BuiltinActiveKind.Vomiting,
+                    "nausea_nt" => BuiltinActiveKind.NauseaNt,
+                    "shortnessofbreath" => BuiltinActiveKind.ShortnessOfBreath,
+                    "hyperventilation" => BuiltinActiveKind.Hyperventilation,
+                    "hypoventilation" => BuiltinActiveKind.Hypoventilation,
+                    "concussion" => BuiltinActiveKind.Concussion,
+                    "inflammation" => BuiltinActiveKind.Inflammation,
+                    "seizure" => BuiltinActiveKind.Seizure,
+                    _ => BuiltinActiveKind.None,
+                };
+
+                if (activeKind != BuiltinActiveKind.None)
+                {
+                    prefab.BuiltinActiveKind = (byte)activeKind;
+                    prefab.BuiltinDefaultAction = prefab.UpdateAction;
+                }
             }
         }
 

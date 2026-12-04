@@ -488,20 +488,32 @@ public class NTAfflictions
         /// </summary>
         public string ID { get; private set; } = "";
 
+        internal static readonly Action<NTHuman, string, LimbType, float> DefaultNoOpUpdateAction =
+            static (NTHuman C, string ID, LimbType Limb, float DeltaTime) =>
+            {
+                // Insert your Affliction Update in here.
+            };
+
         internal int SlotId = -1;
         internal int XmlAllSlotId = -1;
         internal int XmlAllSlotEpoch = -1;
+        internal int SymptomBit = -1;
         internal byte BuiltinConstKind;
+        internal byte BuiltinActiveKind;
         internal Action<NTHuman, string, LimbType, float>? BuiltinDefaultAction;
 
         /// <summary>
         /// The main update function of our affliction.
         /// </summary>
-        public Action<NTHuman, string, LimbType, float> UpdateAction =
-            (NTHuman C, string ID, LimbType Limb, float DeltaTime) =>
-            {
-                // Insert your Affliction Update in here.
-            };
+        public Action<NTHuman, string, LimbType, float> UpdateAction = DefaultNoOpUpdateAction;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool IsNoOpUpdate()
+        {
+            return (UpdateAction == null || ReferenceEquals(UpdateAction, DefaultNoOpUpdateAction))
+                && Delay == 0
+                && DefaultStrength == 0f;
+        }
 
         public void Update(NTHuman C, string ID, LimbType Limb, float DeltaTime)
         {
