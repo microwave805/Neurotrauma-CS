@@ -188,7 +188,7 @@ public class NTHuman
     {
         NTPerfCache.EnsureCachesFreshForCycle();
 
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.UpdateStats"))
+        if (HasHookInCycle(NTPerfCache.CycleHookFlags.UpdateStats, "Neurotrauma.HumanUpdate.UpdateStats"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.UpdateStats", this, deltaTime);
             RefreshCycleStateAfterExternalCall();
@@ -462,6 +462,7 @@ public class NTHuman
         public readonly string Id;
         public readonly LimbType Limb;
         public readonly int SlotId;
+        public readonly int ConstIndex;
         public readonly AfflictionPriority Priority;
         public readonly bool IsConst;
 
@@ -470,6 +471,7 @@ public class NTHuman
             string id,
             LimbType limb,
             int slotId,
+            int constIndex,
             AfflictionPriority priority,
             bool isConst)
         {
@@ -477,6 +479,7 @@ public class NTHuman
             Id = id;
             Limb = limb;
             SlotId = slotId;
+            ConstIndex = constIndex;
             Priority = priority;
             IsConst = isConst;
         }
@@ -499,12 +502,18 @@ public class NTHuman
     }
 
     private uint cycleGen;
+    private CharacterHealth? snapCharHealthRef;
     private int snapAllSlotEpoch;
     private int snapAfflictionCount;
+    private int snapDictVersion;
+    private bool snapDictVersionValid;
+    private int snapAfflictionIndexEpoch = -1;
     private int activeNtIndexEpoch;
     private bool activeNtBufferDirty;
+    private bool hasActiveLimbConst;
     private readonly List<ActiveNtAffliction> activeNtBuffer = new(32);
     private readonly List<FetchedAffliction> fetchedBuffer = new(48);
+    private readonly List<Affliction> resistanceAfflictions = new(4);
     private Affliction?[] globalSnap = Array.Empty<Affliction?>();
     private uint[] globalSnapGen = Array.Empty<uint>();
     private Affliction?[] limbSnap = Array.Empty<Affliction?>();
@@ -518,8 +527,13 @@ public class NTHuman
     private LimbType[]? limbHealthNormalizedTypes;
     private byte severedMask;
     private bool hasAnyResistanceAffliction;
+    private bool paramsCacheInitialized;
+    private CharacterParams? cachedParamsRef;
+    private bool cachedDoesBleed;
+    private bool cachedNeedsOxygen;
     private bool isHumanSpecies;
     private bool hasStandardImmunities;
+    private NTPerfCache.CycleHookFlags cycleHookFlags;
     private bool cycleHasApplyAfflictionHooks;
     private bool cycleHasReduceAfflictionPatch;
     private bool vitalityDirty;
@@ -527,6 +541,28 @@ public class NTHuman
     private bool cycleManagedByHooks;
     private Character? prevActiveCycleCharacter;
     private NTHuman? prevActiveCycleHuman;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool HasHookInCycle(NTPerfCache.CycleHookFlags flag, string eventName)
+    {
+        if (cycleDepth > 0)
+        {
+            return (cycleHookFlags & flag) != 0;
+        }
+
+        return NTPerfCache.HasEventSubscribers(EventService, eventName);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasFetchOrUpdateAfflictionsSubscribersInCycle()
+    {
+        if (cycleDepth > 0)
+        {
+            return (cycleHookFlags & (NTPerfCache.CycleHookFlags.FetchAfflictions | NTPerfCache.CycleHookFlags.UpdateAfflictions)) != 0;
+        }
+
+        return HasFetchOrUpdateAfflictionsSubscribers();
+    }
 
     internal bool HasAnyResistanceAffliction
     {
@@ -721,7 +757,7 @@ public class NTHuman
             return NTPerfCache.GetAbilityOnlyResistanceFast(charHealth, prefab);
         }
 
-        return NTPerfCache.GetResistanceFast(charHealth, prefab, limbType);
+        return NTPerfCache.GetResistanceFromListFast(charHealth, resistanceAfflictions, prefab, limbType);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -824,12 +860,13 @@ public class NTHuman
     }
 
     internal void RecordAfflictionInSnap(
+        CharacterHealth charHealth,
         int allSlotId,
         AfflictionPrefab prefab,
         Affliction added,
         Limb? limb,
         bool hasResistanceEffects,
-        int newAfflictionCount)
+        bool dictAppendedAtEnd)
     {
         if (allSlotId >= globalSnapGen.Length)
         {
@@ -862,13 +899,79 @@ public class NTHuman
             }
         }
 
-        if (!hasAnyResistanceAffliction && hasResistanceEffects && added.Strength >= prefab.ActivationThreshold)
+        if (hasResistanceEffects)
         {
-            hasAnyResistanceAffliction = true;
+            resistanceAfflictions.Add(added);
+            if (!hasAnyResistanceAffliction && added.Strength >= prefab.ActivationThreshold)
+            {
+                hasAnyResistanceAffliction = true;
+            }
         }
 
-        snapAfflictionCount = newAfflictionCount;
-        activeNtBufferDirty = true;
+        snapCharHealthRef = charHealth;
+        snapAfflictionCount = charHealth.afflictions.Count;
+        snapDictVersion = NTPerfCache.GetAfflictionsDictVersion(charHealth.afflictions);
+        snapDictVersionValid = NTPerfCache.HasAfflictionsDictVersionGetter;
+
+        if (!activeNtBufferDirty)
+        {
+            NTPerfCache.EnsureAfflictionIndexFresh();
+            if (activeNtIndexEpoch != NTPerfCache.AfflictionIndexEpoch)
+            {
+                activeNtBufferDirty = true;
+                return;
+            }
+
+            NTPerfCache.AfflictionPrefabInfo info = NTPerfCache.GetPrefabInfoUnchecked(prefab);
+            if (info.NtPrefab != null)
+            {
+                if (dictAppendedAtEnd)
+                {
+                    LimbType limbType;
+                    if (prefab.LimbSpecific)
+                    {
+                        LimbType[]? limbHealthTypes = limbHealthNormalizedTypes;
+                        if (limb != null
+                            && limbHealthTypes != null
+                            && (uint)limb.HealthIndex < (uint)limbHealthTypes.Length
+                            && limbHealthTypes[limb.HealthIndex] != LimbType.None)
+                        {
+                            limbType = limbHealthTypes[limb.HealthIndex];
+                        }
+                        else if (limb != null)
+                        {
+                            limbType = NTPerfCache.NormalizeLimbTypeFast(limb.type);
+                        }
+                        else
+                        {
+                            limbType = NTPerfCache.NormalizeLimbTypeFast(charHealth.GetAfflictionLimb(added).type);
+                        }
+                    }
+                    else
+                    {
+                        limbType = info.NormalizedIndicatorLimb;
+                    }
+
+                    if (info.IsConst && info.NtPrefab.LimbSpecific)
+                    {
+                        hasActiveLimbConst = true;
+                    }
+
+                    activeNtBuffer.Add(new ActiveNtAffliction(
+                        info.NtPrefab,
+                        info.IdString,
+                        limbType,
+                        info.NtSlotId,
+                        info.ConstIndex,
+                        info.NtPrefab.Priority,
+                        info.IsConst));
+                }
+                else
+                {
+                    activeNtBufferDirty = true;
+                }
+            }
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1086,13 +1189,22 @@ public class NTHuman
     {
         SyncBuiltinStatsFromDicts();
         NTPerfCache.EnsureCachesFreshForCycle();
+        NTPerfCache.CycleHookFlags freshFlags = NTPerfCache.ComputeCycleHookFlags(EventService);
+        if (NTPerfCache.UseWaveHookFlags)
+        {
+            NTPerfCache.WaveHookFlags = freshFlags;
+        }
+
         if (cycleDepth > 0)
         {
-            RefreshCycleState();
+            cycleHookFlags = freshFlags;
+            cycleHasApplyAfflictionHooks = (freshFlags & NTPerfCache.CycleHookFlags.ApplyAffliction) != 0;
+            cycleHasReduceAfflictionPatch = (freshFlags & NTPerfCache.CycleHookFlags.ReduceAffliction) != 0;
+            RefreshCycleState(recomputeHookFlags: false);
         }
     }
 
-    private void RefreshCycleState()
+    private void RefreshCycleState(bool recomputeHookFlags = true)
     {
         Character? character = this.Human;
         CharacterHealth? charHealth = character?.CharacterHealth;
@@ -1104,6 +1216,8 @@ public class NTHuman
         AnimController? animController = character.AnimController;
         Limb[]? limbs = animController?.Limbs;
         int lhCount = charHealth.limbHealths.Count;
+        bool prevHasStandardLimbHealths = hasStandardLimbHealths;
+        bool limbLayoutChanged = false;
 
         if (limbs != null)
         {
@@ -1114,6 +1228,7 @@ public class NTHuman
 
             if (rebuildLimbCache)
             {
+                limbLayoutChanged = true;
                 cachedLimbsByType ??= new Limb?[LimbTypeSlotCount];
                 Array.Clear(cachedLimbsByType, 0, cachedLimbsByType.Length);
                 hasMultipleLimbsOfSameType = animController!.HasMultipleLimbsOfSameType;
@@ -1195,24 +1310,72 @@ public class NTHuman
             cachedTorsoLimb = null;
         }
 
-        CharacterParams? charParams = character.Params;
-        CharacterParams.HealthParams? healthParams = charParams?.Health;
-        isHumanSpecies = character.SpeciesName == CharacterPrefab.HumanSpeciesName;
-        hasStandardImmunities = charParams != null
-            && healthParams != null
-            && !charParams.IsMachine
-            && charHealth.DoesBleed
-            && character.NeedsOxygen
-            && !healthParams.StunImmunity
-            && !healthParams.PoisonImmunity
-            && (healthParams.ImmunityIdentifiers is ImmutableHashSet<Identifier> immSet
-                ? immSet.Count == 0
-                : healthParams.ImmunityIdentifiers is IReadOnlyCollection<Identifier> immColl
-                    ? immColl.Count == 0
-                    : !healthParams.ImmunityIdentifiers.Any());
+        if (limbLayoutChanged || prevHasStandardLimbHealths != hasStandardLimbHealths)
+        {
+            snapDictVersionValid = false;
+        }
 
-        cycleHasApplyAfflictionHooks = NTPerfCache.HasApplyAfflictionHooks(EventService);
-        cycleHasReduceAfflictionPatch = NTPerfCache.HasReduceAfflictionHooks(EventService);
+        CharacterParams? charParams = character.Params;
+        bool doesBleed = charHealth.DoesBleed;
+        bool needsOxygen = character.NeedsOxygen;
+        if (!paramsCacheInitialized
+            || !ReferenceEquals(cachedParamsRef, charParams)
+            || cachedDoesBleed != doesBleed
+            || cachedNeedsOxygen != needsOxygen)
+        {
+            paramsCacheInitialized = true;
+            cachedParamsRef = charParams;
+            cachedDoesBleed = doesBleed;
+            cachedNeedsOxygen = needsOxygen;
+            CharacterParams.HealthParams? healthParams = charParams?.Health;
+            isHumanSpecies = character.SpeciesName == CharacterPrefab.HumanSpeciesName;
+            hasStandardImmunities = charParams != null
+                && healthParams != null
+                && !charParams.IsMachine
+                && doesBleed
+                && needsOxygen
+                && !healthParams.StunImmunity
+                && !healthParams.PoisonImmunity
+                && (healthParams.ImmunityIdentifiers is ImmutableHashSet<Identifier> immSet
+                    ? immSet.Count == 0
+                    : healthParams.ImmunityIdentifiers is IReadOnlyCollection<Identifier> immColl
+                        ? immColl.Count == 0
+                        : !healthParams.ImmunityIdentifiers.Any());
+        }
+
+        if (recomputeHookFlags)
+        {
+            NTPerfCache.CycleHookFlags flags = NTPerfCache.GetCycleHookFlagsForBeginCycle(EventService);
+            cycleHookFlags = flags;
+            cycleHasApplyAfflictionHooks = (flags & NTPerfCache.CycleHookFlags.ApplyAffliction) != 0;
+            cycleHasReduceAfflictionPatch = (flags & NTPerfCache.CycleHookFlags.ReduceAffliction) != 0;
+        }
+
+        NTPerfCache.EnsureAfflictionIndexFresh();
+        int dictVer = NTPerfCache.GetAfflictionsDictVersion(charHealth.afflictions);
+        if (snapDictVersionValid
+            && NTPerfCache.HasAfflictionsDictVersionGetter
+            && ReferenceEquals(snapCharHealthRef, charHealth)
+            && dictVer == snapDictVersion
+            && charHealth.afflictions.Count == snapAfflictionCount
+            && snapAllSlotEpoch == NTPerfCache.AllSlotEpoch
+            && snapAfflictionIndexEpoch == NTPerfCache.AfflictionIndexEpoch
+            && !activeNtBufferDirty)
+        {
+            bool anyRes = false;
+            int resCount = resistanceAfflictions.Count;
+            for (int i = 0; i < resCount; i++)
+            {
+                Affliction resAff = resistanceAfflictions[i];
+                if (resAff.Strength >= resAff.Prefab.ActivationThreshold)
+                {
+                    anyRes = true;
+                    break;
+                }
+            }
+            hasAnyResistanceAffliction = anyRes;
+            return;
+        }
 
         RefreshAfflictionSnapshot(charHealth);
     }
@@ -1220,7 +1383,6 @@ public class NTHuman
     internal void RefreshAfflictionSnapshot(CharacterHealth charHealth)
     {
         NTPerfCache.EnsureAfflictionIndexFresh();
-        NTPerfCache.SlotEntry[] ntSlots = NTPerfCache.GetSlots();
 
         int requiredSlots = Math.Max(NTPerfCache.AllSlotCount, 256);
         if (globalSnapGen.Length < requiredSlots)
@@ -1237,10 +1399,15 @@ public class NTHuman
         }
 
         cycleGen = gen;
+        snapCharHealthRef = charHealth;
         snapAllSlotEpoch = NTPerfCache.AllSlotEpoch;
-        activeNtIndexEpoch = NTPerfCache.AfflictionIndexEpoch;
+        int idxEpoch = NTPerfCache.AfflictionIndexEpoch;
+        snapAfflictionIndexEpoch = idxEpoch;
+        activeNtIndexEpoch = idxEpoch;
         activeNtBufferDirty = false;
+        hasActiveLimbConst = false;
         activeNtBuffer.Clear();
+        resistanceAfflictions.Clear();
         hasAnyResistanceAffliction = false;
 
         var limbHealths = charHealth.limbHealths;
@@ -1282,7 +1449,8 @@ public class NTHuman
                 continue;
             }
 
-            int slot = NTPerfCache.GetAllPrefabSlotId(prefab);
+            NTPerfCache.AfflictionPrefabInfo info = NTPerfCache.GetPrefabInfoUnchecked(prefab);
+            int slot = info.AllSlotId;
             if (slot >= gGen.Length)
             {
                 EnsureSnapCapacity(slot + 1);
@@ -1326,14 +1494,17 @@ public class NTHuman
                 }
             }
 
-            if (!hasAnyResistanceAffliction
-                && aff.Strength >= prefab.ActivationThreshold
-                && NTPerfCache.PrefabCanGrantResistance(prefab))
+            if (info.CanGrantResistance)
             {
-                hasAnyResistanceAffliction = true;
+                resistanceAfflictions.Add(aff);
+                if (!hasAnyResistanceAffliction && aff.Strength >= prefab.ActivationThreshold)
+                {
+                    hasAnyResistanceAffliction = true;
+                }
             }
 
-            if (NTPerfCache.TryGetNTAfflictionUnchecked(prefab, out NTAfflictionPrefab? ntPrefab))
+            NTAfflictionPrefab? ntPrefab = info.NtPrefab;
+            if (ntPrefab != null)
             {
                 LimbType limbType;
                 if (prefab.LimbSpecific)
@@ -1361,25 +1532,28 @@ public class NTHuman
                 }
                 else
                 {
-                    limbType = NTPerfCache.NormalizeLimbTypeFast(prefab.IndicatorLimb);
+                    limbType = info.NormalizedIndicatorLimb;
                 }
 
-                int ntSlotId = ntPrefab.SlotId;
-                bool isConst = (uint)ntSlotId < (uint)ntSlots.Length
-                    ? ntSlots[ntSlotId].IsConst
-                    : ntPrefab.Const;
+                if (info.IsConst && ntPrefab.LimbSpecific)
+                {
+                    hasActiveLimbConst = true;
+                }
 
                 activeNtBuffer.Add(new ActiveNtAffliction(
                     ntPrefab,
-                    prefab.Identifier.Value,
+                    info.IdString,
                     limbType,
-                    ntSlotId,
+                    info.NtSlotId,
+                    info.ConstIndex,
                     ntPrefab.Priority,
-                    isConst));
+                    info.IsConst));
             }
         }
 
         snapAfflictionCount = charHealth.afflictions.Count;
+        snapDictVersion = NTPerfCache.GetAfflictionsDictVersion(charHealth.afflictions);
+        snapDictVersionValid = NTPerfCache.HasAfflictionsDictVersionGetter;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1408,7 +1582,7 @@ public class NTHuman
             BeginUpdateCycle(managedByHooks: true);
         }
 
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.PreHook"))
+        if ((cycleHookFlags & NTPerfCache.CycleHookFlags.PreHook) != 0)
         {
             EventService.Call("Neurotrauma.HumanUpdate.PreHook", this, deltaTime);
             RefreshCycleStateAfterExternalCall();
@@ -1463,9 +1637,11 @@ public class NTHuman
     private void EnsureActiveNtBufferSynced(CharacterHealth charHealth)
     {
         if (activeNtBufferDirty
+            || !ReferenceEquals(snapCharHealthRef, charHealth)
             || charHealth.afflictions.Count != snapAfflictionCount
             || snapAllSlotEpoch != NTPerfCache.AllSlotEpoch
-            || activeNtIndexEpoch != NTPerfCache.AfflictionIndexEpoch)
+            || activeNtIndexEpoch != NTPerfCache.AfflictionIndexEpoch
+            || (snapDictVersionValid && NTPerfCache.GetAfflictionsDictVersion(charHealth.afflictions) != snapDictVersion))
         {
             RefreshAfflictionSnapshot(charHealth);
         }
@@ -1478,12 +1654,142 @@ public class NTHuman
         CharacterHealth charHealth = this.Human.CharacterHealth;
         EnsureActiveNtBufferSynced(charHealth);
 
-        int slotCount = NTPerfCache.SlotCount;
         NTPerfCache.ConstantEntry[] constants = NTPerfCache.GetConstantEntries();
-        ulong[] seenMarks = NTPerfCache.AcquireFetchSeenMarks(slotCount, out ulong seenGen);
+        bool useBitmaskOnly = constants.Length <= 64
+            && !NTPerfCache.HasDuplicateConstant
+            && !hasActiveLimbConst;
 
         List<FetchedAffliction> fetched = fetchedBuffer;
         fetched.Clear();
+
+        if (useBitmaskOnly)
+        {
+            ulong seenConstMask = 0UL;
+
+            if (prioMask != 0)
+            {
+                List<ActiveNtAffliction> active = activeNtBuffer;
+                int activeCount = active.Count;
+                for (int i = 0; i < activeCount; i++)
+                {
+                    ActiveNtAffliction item = active[i];
+                    if ((prioMask & (1 << (int)item.Priority)) == 0)
+                    {
+                        continue;
+                    }
+
+                    fetched.Add(new FetchedAffliction(item.Prefab, item.Id, item.Limb, item.IsConst));
+
+                    int constIdx = item.ConstIndex;
+                    if ((uint)constIdx < 64u)
+                    {
+                        seenConstMask |= 1UL << constIdx;
+                    }
+                }
+            }
+
+            this.UpdateSymptoms();
+
+            Dictionary<string, int>? limbUpdateDelays = null;
+            int fetchedCount = fetched.Count;
+            for (int i = 0; i < fetchedCount; i++)
+            {
+                FetchedAffliction item = fetched[i];
+                ExecuteAfflictionUpdate(item.Prefab, item.Id, item.Limb, item.IsConst, deltaTime, ref limbUpdateDelays);
+            }
+
+            List<LimbType> limbsToCheck = HF.LimbsToCheck;
+            int limbsCount = limbsToCheck.Count;
+
+            for (int i = 0; i < constants.Length; i++)
+            {
+                ref readonly NTPerfCache.ConstantEntry c = ref constants[i];
+                if (c.LimbSpecific)
+                {
+                    if (c.IsDefaultBurnManager
+                        && ReferenceEquals(c.Prefab.UpdateAction, NTAfflictionsToAdd.DefaultBurnManagerAction)
+                        && c.Prefab.Delay == 0
+                        && c.Prefab.DefaultStrength == 0
+                        && !c.Prefab.DelayLimbUpdates
+                        && !HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.Burn)
+                        && !HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.FirstDegreeBurn)
+                        && !HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.SecondDegreeBurn)
+                        && !HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.ThirdDegreeBurn))
+                    {
+                        continue;
+                    }
+
+                    ulong seenLimbBits = 0UL;
+                    for (int j = 0; j < limbsCount; j++)
+                    {
+                        LimbType limb = limbsToCheck[j];
+                        int limbIdx = NTPerfCache.LimbTypeToIndex(limb);
+                        if (limbIdx >= 0)
+                        {
+                            ulong bit = 1UL << limbIdx;
+                            if ((seenLimbBits & bit) == 0)
+                            {
+                                seenLimbBits |= bit;
+                                ExecuteAfflictionUpdate(c.Prefab, c.Id, limb, isConst: true, deltaTime, ref limbUpdateDelays);
+                            }
+                        }
+                        else
+                        {
+                            bool duplicate = false;
+                            for (int k = 0; k < j; k++)
+                            {
+                                if (limbsToCheck[k] == limb)
+                                {
+                                    duplicate = true;
+                                    break;
+                                }
+                            }
+
+                            if (!duplicate)
+                            {
+                                ExecuteAfflictionUpdate(c.Prefab, c.Id, limb, isConst: true, deltaTime, ref limbUpdateDelays);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    if ((seenConstMask & (1UL << i)) != 0)
+                    {
+                        continue;
+                    }
+
+                    LimbType indicatorLimb;
+                    if (c.HasXmlPrefab)
+                    {
+                        indicatorLimb = c.IndicatorLimb;
+                    }
+                    else if (ReferenceEquals(constants, NTPerfCache.GetConstantEntries()))
+                    {
+                        if (!NTPerfCache.TryResolveConstantIndicatorLimb(i, out indicatorLimb))
+                        {
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        AfflictionPrefab? xmlPrefab = NTPerfCache.GetAfflictionPrefab(c.Id);
+                        if (xmlPrefab == null)
+                        {
+                            continue;
+                        }
+                        indicatorLimb = xmlPrefab.IndicatorLimb;
+                    }
+
+                    ExecuteAfflictionUpdate(c.Prefab, c.Id, indicatorLimb, isConst: true, deltaTime, ref limbUpdateDelays);
+                }
+            }
+
+            return;
+        }
+
+        int slotCount = NTPerfCache.SlotCount;
+        ulong[] seenMarks = NTPerfCache.AcquireFetchSeenMarks(slotCount, out ulong seenGen);
 
         if (prioMask != 0)
         {
@@ -1511,8 +1817,8 @@ public class NTHuman
             }
         }
 
-        List<LimbType> limbsToCheck = HF.LimbsToCheck;
-        int limbsCount = limbsToCheck.Count;
+        List<LimbType> fallbackLimbs = HF.LimbsToCheck;
+        int fallbackLimbsCount = fallbackLimbs.Count;
 
         for (int i = 0; i < constants.Length; i++)
         {
@@ -1523,9 +1829,9 @@ public class NTHuman
 
             if (c.LimbSpecific)
             {
-                for (int j = 0; j < limbsCount; j++)
+                for (int j = 0; j < fallbackLimbsCount; j++)
                 {
-                    LimbType limb = limbsToCheck[j];
+                    LimbType limb = fallbackLimbs[j];
                     int limbIdx = NTPerfCache.LimbTypeToIndex(limb);
                     if (limbIdx >= 0)
                     {
@@ -1581,12 +1887,12 @@ public class NTHuman
 
         this.UpdateSymptoms();
 
-        Dictionary<string, int>? limbUpdateDelays = null;
-        int fetchedCount = fetched.Count;
-        for (int i = 0; i < fetchedCount; i++)
+        Dictionary<string, int>? fallbackLimbUpdateDelays = null;
+        int fallbackFetchedCount = fetched.Count;
+        for (int i = 0; i < fallbackFetchedCount; i++)
         {
             FetchedAffliction item = fetched[i];
-            ExecuteAfflictionUpdate(item.Prefab, item.Id, item.Limb, item.IsConst, deltaTime, ref limbUpdateDelays);
+            ExecuteAfflictionUpdate(item.Prefab, item.Id, item.Limb, item.IsConst, deltaTime, ref fallbackLimbUpdateDelays);
         }
     }
 
@@ -1597,7 +1903,7 @@ public class NTHuman
     /// <returns></returns>
     public List<KeyValuePair<string, LimbType>> FetchAfflictions(List<AfflictionPriority> priorities)
     {
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.FetchAfflictions"))
+        if (HasHookInCycle(NTPerfCache.CycleHookFlags.FetchAfflictions, "Neurotrauma.HumanUpdate.FetchAfflictions"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.FetchAfflictions", this, priorities);
             RefreshCycleStateAfterExternalCall();
@@ -1876,7 +2182,7 @@ public class NTHuman
     {
         this.UpdateSymptoms();
 
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.UpdateAfflictions"))
+        if (HasHookInCycle(NTPerfCache.CycleHookFlags.UpdateAfflictions, "Neurotrauma.HumanUpdate.UpdateAfflictions"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.UpdateAfflictions", this, AfflictionsList, deltaTime);
             RefreshCycleStateAfterExternalCall();
@@ -1916,7 +2222,7 @@ public class NTHuman
         NTPerfCache.EnsureCachesFreshForCycle();
         FlushVitalityIfDirty();
 
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.PostHook"))
+        if (HasHookInCycle(NTPerfCache.CycleHookFlags.PostHook, "Neurotrauma.HumanUpdate.PostHook"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.PostHook", this, deltaTime);
             RefreshCycleStateAfterExternalCall();
@@ -1930,7 +2236,11 @@ public class NTHuman
 
         if (this.Human != null && this.Human.IdFreed == false)
         {
-            this.Human.SetStun(GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Stun, "stun"));
+            float stunStrength = GetGlobalStrengthFast(NTPerfCache.WellKnownSlots.Stun, "stun");
+            if ((double)stunStrength >= 1.0 / 60.0 || this.Human.Stun > 0f)
+            {
+                this.Human.SetStun(stunStrength);
+            }
 
             FlushVitalityIfDirty();
 
@@ -2124,7 +2434,7 @@ public class NTHuman
     /// </summary>
     public void UpdateSymptoms()
     {
-        if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.UpdateSymptoms"))
+        if (HasHookInCycle(NTPerfCache.CycleHookFlags.UpdateSymptoms, "Neurotrauma.HumanUpdate.UpdateSymptoms"))
         {
             EventService.Call("Neurotrauma.HumanUpdate.UpdateSymptoms", this);
             RefreshCycleStateAfterExternalCall();

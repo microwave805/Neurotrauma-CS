@@ -1424,7 +1424,7 @@ namespace Neurotrauma
 
                 float innerResistance = !activeHuman.HasAnyResistanceAffliction
                     ? resistance
-                    : NTPerfCache.GetResistanceFast(charHealth, prefab, prefab.LimbSpecific ? realLimb!.type : LimbType.None);
+                    : activeHuman.GetResistanceInCycle(charHealth, prefab, prefab.LimbSpecific ? realLimb!.type : LimbType.None);
                 appliedStrength = scaled * (100f / charHealth.MaxVitality) * (1f - innerResistance);
             }
 
@@ -1468,6 +1468,7 @@ namespace Neurotrauma
 
             Affliction added = NTPerfCache.InstantiateFast(in entry, Math.Min(prefab.MaxStrength, appliedStrength), aggressor);
             CharacterHealth.LimbHealth? lh = prefab.LimbSpecific ? charHealth.limbHealths[realLimb!.HealthIndex] : null;
+            bool dictAppendedAtEnd = NTPerfCache.GetAfflictionsDictFreeCount(charHealth.afflictions) == 0;
             charHealth.afflictions.Add(added, lh!);
             AchievementManager.OnAfflictionReceived(added, target);
             MedicalClinic.OnAfflictionCountChanged(target);
@@ -1479,12 +1480,13 @@ namespace Neurotrauma
             }
 #endif
             activeHuman.RecordAfflictionInSnap(
+                charHealth,
                 entry.AllSlotId,
                 prefab,
                 added,
                 realLimb,
                 entry.HasResistanceEffects,
-                charHealth.afflictions.Count);
+                dictAppendedAtEnd);
 
             if (entry.AffectsVitality)
             {
@@ -1519,12 +1521,13 @@ namespace Neurotrauma
                     if (added != null)
                     {
                         activeHuman.RecordAfflictionInSnap(
+                            charHealth,
                             entry.AllSlotId,
                             entry.Prefab,
                             added,
                             realLimb,
                             entry.HasResistanceEffects,
-                            newCount);
+                            dictAppendedAtEnd: false);
                         return;
                     }
                 }

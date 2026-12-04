@@ -6,9 +6,56 @@ namespace Neurotrauma;
 
 internal static class NTPerfCache
 {
+    [Flags]
+    internal enum CycleHookFlags : byte
+    {
+        None = 0,
+        PreHook = 1 << 0,
+        UpdateStats = 1 << 1,
+        FetchAfflictions = 1 << 2,
+        UpdateAfflictions = 1 << 3,
+        UpdateSymptoms = 1 << 4,
+        PostHook = 1 << 5,
+        ApplyAffliction = 1 << 6,
+        ReduceAffliction = 1 << 7,
+        All = 0xFF
+    }
+
     internal const ulong SeenGenStep = 1UL << 8;
     internal const ulong SeenGenMask = ~0xFFUL;
     internal const ulong SeenAnyBit = 1UL << 6;
+
+    internal sealed class AfflictionPrefabInfo
+    {
+        public readonly AfflictionPrefab Prefab;
+        public readonly int AllSlotId;
+        public readonly string IdString;
+        public readonly LimbType NormalizedIndicatorLimb;
+        public int EffectsCount;
+        public bool CanGrantResistance;
+        public NTAfflictions.NTAfflictionPrefab? NtPrefab;
+        public int NtIndexEpoch;
+        public int NtSlotId;
+        public int ConstIndex;
+        public bool IsConst;
+
+        public AfflictionPrefabInfo(
+            AfflictionPrefab prefab,
+            int allSlotId,
+            int effectsCount,
+            bool canGrantResistance)
+        {
+            Prefab = prefab;
+            AllSlotId = allSlotId;
+            IdString = prefab.Identifier.Value;
+            NormalizedIndicatorLimb = NormalizeLimbTypeFast(prefab.IndicatorLimb);
+            EffectsCount = effectsCount;
+            CanGrantResistance = canGrantResistance;
+            NtIndexEpoch = -1;
+            NtSlotId = -1;
+            ConstIndex = -1;
+        }
+    }
 
     internal readonly struct StringAfflictionEntry
     {
@@ -63,6 +110,7 @@ internal static class NTPerfCache
         public readonly LimbType IndicatorLimb;
         public readonly LimbType NormalizedIndicatorLimb;
         public readonly bool IsConst;
+        public readonly int ConstIndex;
 
         public SlotEntry(
             string id,
@@ -71,7 +119,8 @@ internal static class NTPerfCache
             Identifier identifier,
             LimbType indicatorLimb,
             LimbType normalizedIndicatorLimb,
-            bool isConst)
+            bool isConst,
+            int constIndex = -1)
         {
             Id = id;
             Prefab = prefab;
@@ -80,6 +129,7 @@ internal static class NTPerfCache
             IndicatorLimb = indicatorLimb;
             NormalizedIndicatorLimb = normalizedIndicatorLimb;
             IsConst = isConst;
+            ConstIndex = constIndex;
         }
     }
 
@@ -88,24 +138,30 @@ internal static class NTPerfCache
         public readonly string Id;
         public readonly NTAfflictions.NTAfflictionPrefab Prefab;
         public readonly int SlotId;
+        public readonly int ConstIndex;
         public readonly LimbType IndicatorLimb;
         public readonly bool LimbSpecific;
         public readonly bool HasXmlPrefab;
+        public readonly bool IsDefaultBurnManager;
 
         public ConstantEntry(
             string id,
             NTAfflictions.NTAfflictionPrefab prefab,
             int slotId,
+            int constIndex,
             LimbType indicatorLimb,
             bool limbSpecific,
-            bool hasXmlPrefab)
+            bool hasXmlPrefab,
+            bool isDefaultBurnManager)
         {
             Id = id;
             Prefab = prefab;
             SlotId = slotId;
+            ConstIndex = constIndex;
             IndicatorLimb = indicatorLimb;
             LimbSpecific = limbSpecific;
             HasXmlPrefab = hasXmlPrefab;
+            IsDefaultBurnManager = isDefaultBurnManager;
         }
     }
 
@@ -113,12 +169,15 @@ internal static class NTPerfCache
     private static readonly Dictionary<string, AfflictionPrefab> afflictionPrefabCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, StringAfflictionEntry> stringAfflictionCache = new(StringComparer.Ordinal);
     private static StringAfflictionEntry[] entriesByAllSlot = Array.Empty<StringAfflictionEntry>();
-    private static readonly Dictionary<AfflictionPrefab, int> allPrefabToSlot = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<AfflictionPrefab, AfflictionPrefabInfo> prefabInfoMap = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
-    private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabCanGrantResistance = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<ConstructorInfo, Func<AfflictionPrefab, float, Affliction>?> customCtorFactories = new();
     private static readonly Dictionary<Identifier, int[]> typeMatchSlotsByType = new();
     private static readonly HashSet<string> vitalityAfflictionIds = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? afflictionsDictVersionGetter =
+        BuildAfflictionsDictIntFieldGetter("_version");
+    private static readonly Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? afflictionsDictFreeCountGetter =
+        BuildAfflictionsDictIntFieldGetter("_freeCount");
     private static int allSlotCount;
     private static int allSlotEpoch = 1;
     private static bool typeMatchIndexBuilt;
@@ -126,6 +185,52 @@ internal static class NTPerfCache
     private static int vitalityListVersion;
     private static int vitalityListSyncedVersion = -1;
     private static int vitalityListSyncedCount = -1;
+
+    internal static CycleHookFlags WaveHookFlags;
+    internal static bool UseWaveHookFlags;
+    private static bool waveHookFlagsValid;
+
+    private static Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>? BuildAfflictionsDictIntFieldGetter(string fieldName)
+    {
+        try
+        {
+            FieldInfo? field = typeof(Dictionary<Affliction, CharacterHealth.LimbHealth>)
+                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field == null || field.FieldType != typeof(int))
+            {
+                return null;
+            }
+
+            ParameterExpression dictParam = Expression.Parameter(
+                typeof(Dictionary<Affliction, CharacterHealth.LimbHealth>),
+                "dict");
+            return Expression.Lambda<Func<Dictionary<Affliction, CharacterHealth.LimbHealth>, int>>(
+                Expression.Field(dictParam, field),
+                dictParam).Compile();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static bool HasAfflictionsDictVersionGetter
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => afflictionsDictVersionGetter != null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetAfflictionsDictVersion(Dictionary<Affliction, CharacterHealth.LimbHealth> dict)
+    {
+        return afflictionsDictVersionGetter != null ? afflictionsDictVersionGetter(dict) : -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetAfflictionsDictFreeCount(Dictionary<Affliction, CharacterHealth.LimbHealth> dict)
+    {
+        return afflictionsDictFreeCountGetter != null ? afflictionsDictFreeCountGetter(dict) : -1;
+    }
 
     [ThreadStatic]
     private static ulong[]? fetchSeenMarks;
@@ -619,20 +724,95 @@ internal static class NTPerfCache
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int GetAllPrefabSlotId(AfflictionPrefab prefab)
     {
-        if (allPrefabToSlot.TryGetValue(prefab, out int slot))
+        if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
         {
-            return slot;
+            return info.AllSlotId;
         }
 
-        return AssignAllPrefabSlotIdSlow(prefab);
+        return CreatePrefabInfoBasicSlow(prefab).AllSlotId;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static AfflictionPrefabInfo GetPrefabInfoUnchecked(AfflictionPrefab prefab)
+    {
+        if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
+        {
+            int effectsCount = prefab.effects?.Count ?? -1;
+            if (info.EffectsCount == effectsCount && info.NtIndexEpoch == NTAfflictionIndex.IndexEpoch)
+            {
+                return info;
+            }
+
+            return RefreshPrefabInfoSlow(info, prefab, effectsCount);
+        }
+
+        return CreateAndSyncPrefabInfoSlow(prefab);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int AssignAllPrefabSlotIdSlow(AfflictionPrefab prefab)
+    private static AfflictionPrefabInfo CreatePrefabInfoBasicSlow(AfflictionPrefab prefab)
     {
         int slot = allSlotCount++;
-        allPrefabToSlot[prefab] = slot;
-        return slot;
+        int effectsCount = prefab.effects?.Count ?? -1;
+        bool canGrantResistance = ComputeCanGrantResistance(prefab, effectsCount);
+        var info = new AfflictionPrefabInfo(prefab, slot, effectsCount, canGrantResistance);
+        prefabInfoMap[prefab] = info;
+        return info;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static AfflictionPrefabInfo CreateAndSyncPrefabInfoSlow(AfflictionPrefab prefab)
+    {
+        AfflictionPrefabInfo info = CreatePrefabInfoBasicSlow(prefab);
+        SyncPrefabInfoNtFields(info, prefab);
+        return info;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static AfflictionPrefabInfo RefreshPrefabInfoSlow(AfflictionPrefabInfo info, AfflictionPrefab prefab, int effectsCount)
+    {
+        if (info.EffectsCount != effectsCount)
+        {
+            info.CanGrantResistance = ComputeCanGrantResistance(prefab, effectsCount);
+            info.EffectsCount = effectsCount;
+        }
+
+        if (info.NtIndexEpoch != NTAfflictionIndex.IndexEpoch)
+        {
+            SyncPrefabInfoNtFields(info, prefab);
+        }
+
+        return info;
+    }
+
+    private static void SyncPrefabInfoNtFields(AfflictionPrefabInfo info, AfflictionPrefab prefab)
+    {
+        if (NTAfflictionIndex.TryGetUnchecked(prefab, out NTAfflictions.NTAfflictionPrefab? ntPrefab))
+        {
+            info.NtPrefab = ntPrefab;
+            int ntSlotId = ntPrefab.SlotId;
+            info.NtSlotId = ntSlotId;
+            SlotEntry[] slots = NTAfflictionIndex.Slots;
+            if ((uint)ntSlotId < (uint)slots.Length && ReferenceEquals(slots[ntSlotId].Prefab, ntPrefab))
+            {
+                info.IsConst = slots[ntSlotId].IsConst;
+                info.ConstIndex = slots[ntSlotId].ConstIndex;
+            }
+            else
+            {
+                info.IsConst = ntPrefab.Const;
+                info.ConstIndex = -1;
+            }
+        }
+        else
+        {
+            info.NtPrefab = null;
+            info.NtSlotId = -1;
+            info.IsConst = false;
+            info.ConstIndex = -1;
+        }
+
+        info.NtIndexEpoch = NTAfflictionIndex.IndexEpoch;
     }
 
     internal static void NotifyVitalityAfflictionsChanged()
@@ -765,61 +945,67 @@ internal static class NTPerfCache
     internal static bool PrefabCanGrantResistance(AfflictionPrefab prefab)
     {
         int effectsCount = prefab.effects?.Count ?? -1;
-        if (prefabCanGrantResistance.TryGetValue(prefab, out var cached) && cached.EffectsCount == effectsCount)
+        if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info) && info.EffectsCount == effectsCount)
         {
-            return cached.Value;
+            return info.CanGrantResistance;
         }
 
-        return ComputeCanGrantResistanceSlow(prefab, effectsCount);
+        return GetOrUpdateCanGrantResistanceSlow(prefab, effectsCount);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool ComputeCanGrantResistanceSlow(AfflictionPrefab prefab, int effectsCount)
+    private static bool GetOrUpdateCanGrantResistanceSlow(AfflictionPrefab prefab, int effectsCount)
+    {
+        if (prefabInfoMap.TryGetValue(prefab, out AfflictionPrefabInfo? info))
+        {
+            bool canGrant = ComputeCanGrantResistance(prefab, effectsCount);
+            info.CanGrantResistance = canGrant;
+            info.EffectsCount = effectsCount;
+            return canGrant;
+        }
+
+        return CreatePrefabInfoBasicSlow(prefab).CanGrantResistance;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ComputeCanGrantResistance(AfflictionPrefab prefab, int effectsCount)
     {
         List<AfflictionPrefab.Effect>? effects = prefab.effects;
         if (effects == null)
         {
-            prefabCanGrantResistance[prefab] = (true, effectsCount);
             return true;
         }
 
         if (effectsCount == 0)
         {
             ContentXElement? config = prefab.configElement;
-            bool result = false;
             if (config == null)
             {
-                result = true;
+                return true;
             }
-            else
+
+            foreach (ContentXElement child in config.Elements())
             {
-                foreach (ContentXElement child in config.Elements())
+                if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (string.Equals(child.Name.LocalName, "effect", StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(child.GetAttributeString("resistancefor", "")))
                     {
-                        if (!string.IsNullOrEmpty(child.GetAttributeString("resistancefor", "")))
-                        {
-                            result = true;
-                            break;
-                        }
+                        return true;
                     }
                 }
             }
 
-            prefabCanGrantResistance[prefab] = (result, effectsCount);
-            return result;
+            return false;
         }
 
         for (int i = 0; i < effectsCount; i++)
         {
             if (!effects[i].ResistanceFor.IsDefaultOrEmpty)
             {
-                prefabCanGrantResistance[prefab] = (true, effectsCount);
                 return true;
             }
         }
 
-        prefabCanGrantResistance[prefab] = (false, effectsCount);
         return false;
     }
 
@@ -1223,6 +1409,84 @@ internal static class NTPerfCache
             : 1f - charHealth.Character.GetAbilityResistance(prefab);
     }
 
+    internal static float GetResistanceFromListFast(
+        CharacterHealth charHealth,
+        List<Affliction> resistanceAfflictions,
+        AfflictionPrefab prefab,
+        LimbType limbType)
+    {
+        float resistance = 0f;
+        Identifier targetId = prefab.Identifier;
+        Identifier targetType = prefab.AfflictionType;
+        int count = resistanceAfflictions.Count;
+
+        for (int idx = 0; idx < count; idx++)
+        {
+            Affliction aff = resistanceAfflictions[idx];
+            if (aff.Strength < aff.Prefab.ActivationThreshold)
+            {
+                continue;
+            }
+
+            AfflictionPrefab.Effect? effect = aff.GetActiveEffect();
+            if (effect == null)
+            {
+                continue;
+            }
+
+            ImmutableArray<Identifier> resistanceFor = effect.ResistanceFor;
+            if (resistanceFor.IsDefaultOrEmpty)
+            {
+                continue;
+            }
+
+            bool matches = false;
+            for (int i = 0; i < resistanceFor.Length; i++)
+            {
+                Identifier rId = resistanceFor[i];
+                if (rId == targetId || rId == targetType)
+                {
+                    matches = true;
+                    break;
+                }
+            }
+
+            if (!matches)
+            {
+                continue;
+            }
+
+            if (limbType != LimbType.None)
+            {
+                ImmutableArray<LimbType> resistanceLimbs = effect.ResistanceLimbs;
+                if (!resistanceLimbs.IsDefaultOrEmpty)
+                {
+                    bool limbMatch = false;
+                    for (int i = 0; i < resistanceLimbs.Length; i++)
+                    {
+                        if (resistanceLimbs[i] == limbType)
+                        {
+                            limbMatch = true;
+                            break;
+                        }
+                    }
+
+                    if (!limbMatch)
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            resistance += MathHelper.Lerp(effect.MinResistance, effect.MaxResistance, effect.GetStrengthFactor(aff));
+        }
+
+        float abilityResistance = charHealth.Character.abilityResistances.Count == 0
+            ? 1f
+            : charHealth.Character.GetAbilityResistance(prefab);
+        return 1f - (1f - resistance) * abilityResistance;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Identifier GetIdentifier(string? id)
     {
@@ -1333,18 +1597,49 @@ internal static class NTPerfCache
             Array.Clear(entriesByAllSlot, 0, entriesByAllSlot.Length);
         }
         prefabAffectsVitality.Clear();
-        prefabCanGrantResistance.Clear();
-        allPrefabToSlot.Clear();
+        prefabInfoMap.Clear();
         typeMatchSlotsByType.Clear();
         typeMatchIndexBuilt = false;
         syncedPrefabsCount = -1;
         allSlotCount = 0;
         allSlotEpoch++;
         vitalityListVersion++;
+        waveHookFlagsValid = false;
         WellKnownSlots.Invalidate();
         WellKnownSymptoms.Invalidate();
         NTAfflictionIndex.Invalidate();
         EventHookInspector.InvalidateHarmonyCache();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static CycleHookFlags ComputeCycleHookFlags(IEventService? service)
+    {
+        return EventHookInspector.ComputeCycleHookFlags(service);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void RefreshWaveHookFlags(IEventService? service)
+    {
+        WaveHookFlags = EventHookInspector.ComputeCycleHookFlags(service);
+        waveHookFlagsValid = true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static CycleHookFlags GetCycleHookFlagsForBeginCycle(IEventService? service)
+    {
+        if (UseWaveHookFlags && waveHookFlagsValid)
+        {
+            return WaveHookFlags;
+        }
+
+        CycleHookFlags flags = EventHookInspector.ComputeCycleHookFlags(service);
+        if (UseWaveHookFlags)
+        {
+            WaveHookFlags = flags;
+            waveHookFlagsValid = true;
+        }
+
+        return flags;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1399,6 +1694,12 @@ internal static class NTPerfCache
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => NTAfflictionIndex.ConstantSlotEstimate;
+    }
+
+    internal static bool HasDuplicateConstant
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => NTAfflictionIndex.HasDuplicateConstant;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1459,6 +1760,7 @@ internal static class NTPerfCache
         internal static ConstantEntry[] Constants = Array.Empty<ConstantEntry>();
         internal static int SlotCount;
         internal static int ConstantSlotEstimate;
+        internal static bool HasDuplicateConstant;
 
         internal static void Invalidate()
         {
@@ -1529,9 +1831,11 @@ internal static class NTPerfCache
                 entry.Id,
                 entry.Prefab,
                 entry.SlotId,
+                entry.ConstIndex,
                 indicatorLimb,
                 entry.LimbSpecific,
-                hasXmlPrefab: true);
+                hasXmlPrefab: true,
+                entry.IsDefaultBurnManager);
 
             if ((uint)entry.SlotId < (uint)Slots.Length)
             {
@@ -1545,11 +1849,16 @@ internal static class NTPerfCache
                     slot.Identifier,
                     indicatorLimb,
                     NormalizeLimbTypeFast(indicatorLimb),
-                    slot.IsConst);
+                    slot.IsConst,
+                    slot.ConstIndex);
 
                 if (string.Equals(xmlPrefab.Identifier.Value, slot.Id, StringComparison.Ordinal))
                 {
                     prefabToNT[xmlPrefab] = slot.Prefab;
+                    if (prefabInfoMap.TryGetValue(xmlPrefab, out AfflictionPrefabInfo? info))
+                    {
+                        info.NtIndexEpoch = -1;
+                    }
                 }
             }
 
@@ -1603,7 +1912,8 @@ internal static class NTPerfCache
                     identifier,
                     indicatorLimb,
                     normalizedIndicatorLimb,
-                    isConst);
+                    isConst,
+                    constIndex: -1);
 
                 if (xmlPrefab != null && string.Equals(xmlPrefab.Identifier.Value, id, StringComparison.Ordinal))
                 {
@@ -1613,12 +1923,10 @@ internal static class NTPerfCache
                 nextSlot++;
             }
 
-            Slots = slots;
-            SlotCount = nextSlot;
-
             var constEntries = new List<ConstantEntry>(constList.Count);
             int estimate = 0;
             int limbCount = HF.LimbsToCheck.Count;
+            bool hasDuplicateConst = false;
 
             for (int i = 0; i < constList.Count; i++)
             {
@@ -1629,22 +1937,48 @@ internal static class NTPerfCache
                 }
 
                 int slotId = ntPrefab.SlotId;
-                ref readonly SlotEntry slot = ref slots[slotId];
+                ref SlotEntry slot = ref slots[slotId];
+                int constIdx = constEntries.Count;
+                if (slot.ConstIndex >= 0)
+                {
+                    hasDuplicateConst = true;
+                }
+                else
+                {
+                    slot = new SlotEntry(
+                        slot.Id,
+                        slot.Prefab,
+                        slot.XmlPrefab,
+                        slot.Identifier,
+                        slot.IndicatorLimb,
+                        slot.NormalizedIndicatorLimb,
+                        slot.IsConst,
+                        constIdx);
+                }
+
                 bool hasXml = slot.XmlPrefab != null;
+                bool isDefaultBurnManager = string.Equals(affId, "burnmanager", StringComparison.Ordinal)
+                    && NTAfflictionsToAdd.DefaultBurnManagerAction != null
+                    && ReferenceEquals(ntPrefab.UpdateAction, NTAfflictionsToAdd.DefaultBurnManagerAction);
 
                 constEntries.Add(new ConstantEntry(
                     affId,
                     ntPrefab,
                     slotId,
+                    constIdx,
                     slot.IndicatorLimb,
                     ntPrefab.LimbSpecific,
-                    hasXml));
+                    hasXml,
+                    isDefaultBurnManager));
 
                 estimate += ntPrefab.LimbSpecific ? limbCount : 1;
             }
 
+            Slots = slots;
+            SlotCount = nextSlot;
             Constants = constEntries.Count > 0 ? constEntries.ToArray() : Array.Empty<ConstantEntry>();
             ConstantSlotEstimate = estimate;
+            HasDuplicateConstant = hasDuplicateConst;
 
             builtVersion = cacheVersion;
             builtRegistryCount = registry.Count;
@@ -1665,6 +1999,12 @@ internal static class NTPerfCache
         private static readonly ConstructorInfo? typeStringKeyStringCtor;
         private static readonly object? applyAfflictionTypeKey;
         private static readonly object? applyAfflictionStringKey;
+        private static readonly object? preHookKey;
+        private static readonly object? updateStatsKey;
+        private static readonly object? fetchAfflictionsKey;
+        private static readonly object? updateAfflictionsKey;
+        private static readonly object? updateSymptomsKey;
+        private static readonly object? postHookKey;
 
         private static readonly FieldInfo? patcherRegisteredField;
         private static readonly FieldInfo? patcherCompatPrefixField;
@@ -1785,7 +2125,20 @@ internal static class NTPerfCache
                 {
                     applyAfflictionTypeKey = typeCtor.Invoke(new object[] { typeof(IEventCharacterApplyAffliction) });
                     applyAfflictionStringKey = typeStringKeyStringCtor.Invoke(new object[] { "character.applyAffliction" });
-                    reflectionReady = applyAfflictionTypeKey != null && applyAfflictionStringKey != null;
+                    preHookKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.PreHook" });
+                    updateStatsKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.UpdateStats" });
+                    fetchAfflictionsKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.FetchAfflictions" });
+                    updateAfflictionsKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.UpdateAfflictions" });
+                    updateSymptomsKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.UpdateSymptoms" });
+                    postHookKey = typeStringKeyStringCtor.Invoke(new object[] { "Neurotrauma.HumanUpdate.PostHook" });
+                    reflectionReady = applyAfflictionTypeKey != null
+                        && applyAfflictionStringKey != null
+                        && preHookKey != null
+                        && updateStatsKey != null
+                        && fetchAfflictionsKey != null
+                        && updateAfflictionsKey != null
+                        && updateSymptomsKey != null
+                        && postHookKey != null;
                 }
             }
             catch
@@ -1861,25 +2214,9 @@ internal static class NTPerfCache
             return key;
         }
 
-        internal static bool HasEventSubscribers(IEventService? service, string eventName)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasSubscribersForKeyNoDispatchers(object keyObj)
         {
-            if (!reflectionReady || service is not EventService eventService || string.IsNullOrEmpty(eventName))
-            {
-                return true;
-            }
-
-            if (!EnsureServiceBound(eventService))
-            {
-                return true;
-            }
-
-            if (!cachedDispatchersDict!.IsEmpty)
-            {
-                return true;
-            }
-
-            object keyObj = GetOrCreateStringKey(eventName);
-
             if (cachedLegacyDict![keyObj] is ICollection legacyBucket && legacyBucket.Count > 0)
             {
                 return true;
@@ -1904,6 +2241,107 @@ internal static class NTPerfCache
             }
 
             return false;
+        }
+
+        internal static CycleHookFlags ComputeCycleHookFlags(IEventService? service)
+        {
+            CycleHookFlags flags = CycleHookFlags.None;
+
+            int watermark = GetPatcherWatermark(service);
+            if (!harmonyChecked || watermark != harmonyCheckedPatcherWatermark)
+            {
+                RecomputeHarmonyPatchState(watermark);
+            }
+
+            if (harmonyHasThirdPartyPatch)
+            {
+                flags |= CycleHookFlags.ApplyAffliction;
+            }
+
+            if (harmonyHasReduceAfflictionPatch)
+            {
+                flags |= CycleHookFlags.ReduceAffliction;
+            }
+
+            const CycleHookFlags AllEventServiceHooks =
+                CycleHookFlags.PreHook
+                | CycleHookFlags.UpdateStats
+                | CycleHookFlags.FetchAfflictions
+                | CycleHookFlags.UpdateAfflictions
+                | CycleHookFlags.UpdateSymptoms
+                | CycleHookFlags.PostHook
+                | CycleHookFlags.ApplyAffliction;
+
+            if (!reflectionReady || service is not EventService eventService || !EnsureServiceBound(eventService))
+            {
+                return flags | AllEventServiceHooks;
+            }
+
+            if (!cachedDispatchersDict!.IsEmpty)
+            {
+                return flags | AllEventServiceHooks;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(preHookKey!))
+            {
+                flags |= CycleHookFlags.PreHook;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(updateStatsKey!))
+            {
+                flags |= CycleHookFlags.UpdateStats;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(fetchAfflictionsKey!))
+            {
+                flags |= CycleHookFlags.FetchAfflictions;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(updateAfflictionsKey!))
+            {
+                flags |= CycleHookFlags.UpdateAfflictions;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(updateSymptomsKey!))
+            {
+                flags |= CycleHookFlags.UpdateSymptoms;
+            }
+
+            if (HasSubscribersForKeyNoDispatchers(postHookKey!))
+            {
+                flags |= CycleHookFlags.PostHook;
+            }
+
+            if ((flags & CycleHookFlags.ApplyAffliction) == 0)
+            {
+                if ((cachedSubscribersDict![applyAfflictionTypeKey!] is ICollection typedBucket && typedBucket.Count > 0)
+                    || (cachedLegacyDict![applyAfflictionStringKey!] is ICollection legacyBucket && legacyBucket.Count > 0))
+                {
+                    flags |= CycleHookFlags.ApplyAffliction;
+                }
+            }
+
+            return flags;
+        }
+
+        internal static bool HasEventSubscribers(IEventService? service, string eventName)
+        {
+            if (!reflectionReady || service is not EventService eventService || string.IsNullOrEmpty(eventName))
+            {
+                return true;
+            }
+
+            if (!EnsureServiceBound(eventService))
+            {
+                return true;
+            }
+
+            if (!cachedDispatchersDict!.IsEmpty)
+            {
+                return true;
+            }
+
+            return HasSubscribersForKeyNoDispatchers(GetOrCreateStringKey(eventName));
         }
 
         internal static bool HasApplyAfflictionHooks(IEventService? service)

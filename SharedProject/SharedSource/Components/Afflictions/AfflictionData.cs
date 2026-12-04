@@ -18,6 +18,8 @@ public class NTAfflictionsToAdd
     private static readonly Identifier StasisBagId = NTPerfCache.GetIdentifier("stasisbag");
     private static readonly Identifier BodyBagId = NTPerfCache.GetIdentifier("bodybag");
 
+    internal static Action<NTHuman, string, LimbType, float>? DefaultBurnManagerAction;
+
     public static void AddAfflictions()
     {
         NTAfflictionPrefabBuilder builder = new NTAfflictionPrefabBuilder();
@@ -3041,53 +3043,55 @@ public class NTAfflictionsToAdd
             );
 
         // Burn manager
+        Action<NTHuman, string, LimbType, float> burnManagerAction = (C, ID, Limb, dT) =>
+        {
+            bool hasBurn = C.HasAnyAfflictionInSnap(Slots.Burn);
+            bool hasFirst = C.HasAnyAfflictionInSnap(Slots.FirstDegreeBurn);
+            bool hasSecond = C.HasAnyAfflictionInSnap(Slots.SecondDegreeBurn);
+            bool hasThird = C.HasAnyAfflictionInSnap(Slots.ThirdDegreeBurn);
+            if (!hasBurn && !hasFirst && !hasSecond && !hasThird)
+            {
+                return;
+            }
+
+            float burn = hasBurn ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f;
+            if (burn < 1f)
+            {
+                if (hasFirst) C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, 0f);
+                if (hasSecond) C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, 0f);
+                if (hasThird) C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, 0f);
+                return;
+            }
+
+            // Conversion:
+            // First-degree Burns
+            float firstVal = burn > 20f ? 0f : burn * 5f;
+            if (firstVal > 0f || hasFirst)
+            {
+                C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, firstVal);
+            }
+
+            // Second-degree Burns
+            float secondVal = (burn <= 20f || burn > 50f) ? 0f : Math.Max(5f, (burn - 20f) / 30f * 100f);
+            if (secondVal > 0f || hasSecond)
+            {
+                C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, secondVal);
+            }
+
+            // Third-degree Burns
+            float thirdVal = burn <= 50f ? 0f : Math.Clamp((burn - 50f) / 50f * 100f, 5f, 100f);
+            if (thirdVal > 0f || hasThird)
+            {
+                C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, thirdVal);
+            }
+        };
+        DefaultBurnManagerAction = burnManagerAction;
         AfflictionsToAdd.Add(
             builder.New("burnmanager")
             .IsReal(false)
             .IsConst(true)
             .IsLimbSpecific(true)
-            .SetUpdateAction((C, ID, Limb, dT) =>
-            {
-                bool hasBurn = C.HasAnyAfflictionInSnap(Slots.Burn);
-                bool hasFirst = C.HasAnyAfflictionInSnap(Slots.FirstDegreeBurn);
-                bool hasSecond = C.HasAnyAfflictionInSnap(Slots.SecondDegreeBurn);
-                bool hasThird = C.HasAnyAfflictionInSnap(Slots.ThirdDegreeBurn);
-                if (!hasBurn && !hasFirst && !hasSecond && !hasThird)
-                {
-                    return;
-                }
-
-                float burn = hasBurn ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f;
-                if (burn < 1f)
-                {
-                    if (hasFirst) C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, 0f);
-                    if (hasSecond) C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, 0f);
-                    if (hasThird) C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, 0f);
-                    return;
-                }
-
-                // Conversion:
-                // First-degree Burns
-                float firstVal = burn > 20f ? 0f : burn * 5f;
-                if (firstVal > 0f || hasFirst)
-                {
-                    C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, firstVal);
-                }
-
-                // Second-degree Burns
-                float secondVal = (burn <= 20f || burn > 50f) ? 0f : Math.Max(5f, (burn - 20f) / 30f * 100f);
-                if (secondVal > 0f || hasSecond)
-                {
-                    C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, secondVal);
-                }
-
-                // Third-degree Burns
-                float thirdVal = burn <= 50f ? 0f : Math.Clamp((burn - 50f) / 50f * 100f, 5f, 100f);
-                if (thirdVal > 0f || hasThird)
-                {
-                    C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, thirdVal);
-                }
-            })
+            .SetUpdateAction(burnManagerAction)
             .Build()
             );
 

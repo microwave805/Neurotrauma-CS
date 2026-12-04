@@ -82,6 +82,7 @@ public class NTHumanUpdate
 
         NTPerfCache.EnsurePrefabCollectionFresh();
         NTPerfCache.EnsureCachesFreshForCycle();
+        NTPerfCache.RefreshWaveHookFlags(LuaCsSetup.Instance?.EventService);
 
         int remainingTicks = Math.Max(1, UpdateIntervalHigh - TickHigh);
         int prioMask = 1 << (int)AfflictionPriority.HIGH;
@@ -173,23 +174,32 @@ public class NTHumanUpdate
 
             if (waveCursor < targetCursor)
             {
-                float deltaTime = (float)UpdateIntervalHigh / 60f;
-                while (waveCursor < targetCursor)
+                bool prevUseWaveHookFlags = NTPerfCache.UseWaveHookFlags;
+                NTPerfCache.UseWaveHookFlags = true;
+                try
                 {
-                    Character character = waveCharacters[waveCursor++];
-                    if (character == null || !HF.IsCharacterValid(character) || character.IsDead)
+                    float deltaTime = (float)UpdateIntervalHigh / 60f;
+                    while (waveCursor < targetCursor)
                     {
-                        continue;
-                    }
+                        Character character = waveCharacters[waveCursor++];
+                        if (character == null || !HF.IsCharacterValid(character) || character.IsDead)
+                        {
+                            continue;
+                        }
 
-                    if (character.IsHuman)
-                    {
-                        ExecuteHumanUpdate(character, wavePrioMask, deltaTime);
+                        if (character.IsHuman)
+                        {
+                            ExecuteHumanUpdate(character, wavePrioMask, deltaTime);
+                        }
+                        else if (waveUpdateMonsters)
+                        {
+                            ExecuteMonsterUpdate(character);
+                        }
                     }
-                    else if (waveUpdateMonsters)
-                    {
-                        ExecuteMonsterUpdate(character);
-                    }
+                }
+                finally
+                {
+                    NTPerfCache.UseWaveHookFlags = prevUseWaveHookFlags;
                 }
             }
         }
@@ -226,7 +236,7 @@ public class NTHumanUpdate
             ntHuman.PreHook(deltaTime);
             ntHuman.UpdateStats(deltaTime);
 
-            if (NTHuman.HasFetchOrUpdateAfflictionsSubscribers())
+            if (ntHuman.HasFetchOrUpdateAfflictionsSubscribersInCycle())
             {
                 List<AfflictionPriority> eventPriorities = FillEventPriorities(prioMask);
                 List<KeyValuePair<string, LimbType>> aff = ntHuman.FetchAfflictions(eventPriorities);
