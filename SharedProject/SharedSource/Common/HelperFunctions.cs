@@ -268,7 +268,6 @@ namespace Neurotrauma
             // Determine which Arm should be locked, then set the Inventory Slot accordingly.
             bool IsLeft = ArmToLock == "LeftArm";
 
-            // If the Entity Spawner isn't initialized yet, deduplicate and flush once it is available.
             if (Entity.Spawner == null)
             {
                 pendingArmLocks.Add((Character, IsLeft));

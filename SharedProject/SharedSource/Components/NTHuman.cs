@@ -555,7 +555,6 @@ public partial class NTHuman
         uint[] gGen = globalSnapGen;
         uint gen = cycleGen;
 
-        // 8 built-in bool stats in exact BuiltinBoolSlot order
         float stasisStr = SnapGlobalStrength(gSnap, gGen, gen, NTPerfCache.WellKnownSlots.Stasis);
         bool stasis = stasisStr > 0f;
 
@@ -647,7 +646,6 @@ public partial class NTHuman
             wheelchaired = bVals[NTStats.BuiltinBoolSlot.Wheelchaired];
         }
 
-        // 11 built-in float stats in exact BuiltinFloatSlot order
         hasTags = this.Tags.Tags.Count > 0;
 
         float healingRate = hasTags ? NTC.GetMultiplier(this, "healingrate") : 1f;

@@ -9,6 +9,22 @@ namespace Neurotrauma;
 
 public partial class NTHuman
 {
+    private const ulong ConstBitLungDamage = 1UL << ((int)BuiltinConstKind.LungDamage - 1);
+    private const ulong ConstBitIncreasedHeartrate = 1UL << ((int)BuiltinConstKind.IncreasedHeartrate - 1);
+    private const ulong ConstBitHeartDamage = 1UL << ((int)BuiltinConstKind.HeartDamage - 1);
+    private const ulong ConstBitKidneyDamage = 1UL << ((int)BuiltinConstKind.KidneyDamage - 1);
+    private const ulong ConstBitLiverDamage = 1UL << ((int)BuiltinConstKind.LiverDamage - 1);
+    private const ulong ConstBitGiveIn = 1UL << ((int)BuiltinConstKind.GiveIn - 1);
+    private const ulong ConstBitLockedHands = 1UL << ((int)BuiltinConstKind.LockedHands - 1);
+    private const ulong ConstBitNeurotrauma = 1UL << ((int)BuiltinConstKind.Neurotrauma - 1);
+    private const ulong ConstBitSlowdown = 1UL << ((int)BuiltinConstKind.Slowdown - 1);
+    private const ulong ConstBitStun = 1UL << ((int)BuiltinConstKind.Stun - 1);
+    private const ulong ConstBitBloodPressure = 1UL << ((int)BuiltinConstKind.BloodPressure - 1);
+    private const ulong ConstBitHypoxemia = 1UL << ((int)BuiltinConstKind.Hypoxemia - 1);
+    private const ulong ConstBitImmunity = 1UL << ((int)BuiltinConstKind.Immunity - 1);
+    private const ulong ConstBitOnWheelchair = 1UL << ((int)BuiltinConstKind.OnWheelchair - 1);
+    private const ulong ConstBitForceProne = 1UL << ((int)BuiltinConstKind.ForceProne - 1);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool SnapLimbHasCompact(Affliction?[] lSnap, uint[] lGen, uint gen, int compactLimbSlot, int healthIndex, float minAmount = 0f)
     {
@@ -67,7 +83,7 @@ public partial class NTHuman
             && !this.Symptoms.HasAnySymptoms
             && statsAreCleanDefaults
             && dT >= 0f
-            && (seenConstMask & ((1UL << 11) | (1UL << 13))) == ((1UL << 11) | (1UL << 13))
+            && (seenConstMask & (ConstBitBloodPressure | ConstBitImmunity)) == (ConstBitBloodPressure | ConstBitImmunity)
             && increasedHeartrateDelayReached
             && NTPerfCache.HasStringIntDictVersionGetter
             && affDelayCachedCount == this.AffDelay.Count
@@ -79,7 +95,7 @@ public partial class NTHuman
                 Item? cleanOuterWear = GetOuterWearInCycleFast(human);
                 if (cleanOuterWear == null || cleanOuterWear.Prefab.Identifier != NTAfflictionsToAdd.NtWheelchairId)
                 {
-                    if ((seenConstMask & (1UL << 6)) == 0)
+                    if ((seenConstMask & ConstBitLockedHands) == 0)
                     {
                         ExecuteLockedHandsFast(human, gGen, gen, "lockedhands");
                     }
@@ -95,8 +111,7 @@ public partial class NTHuman
 
         bool noOrganAfflictions = canSkipEmptyOrganDamage && (hotMask & (uint)HotGroups.OrganDamageAny) == 0u;
 
-        // 0: lungdamage
-        if ((seenConstMask & (1UL << 0)) == 0 && !stasis && !noOrganAfflictions)
+        if ((seenConstMask & ConstBitLungDamage) == 0 && !stasis && !noOrganAfflictions)
         {
             if (!(canSkipEmptyOrganDamage && !SnapPresent(gGen, gen, Slots.LungDamage)))
             {
@@ -112,8 +127,7 @@ public partial class NTHuman
             }
         }
 
-        // 1: increasedheartrate
-        if ((seenConstMask & (1UL << 1)) == 0)
+        if ((seenConstMask & ConstBitIncreasedHeartrate) == 0)
         {
             if (!((hotMask & (uint)HotGroups.IncreasedHeartrateInputs) == 0u
                 && increasedHeartrateDelayReached
@@ -131,8 +145,7 @@ public partial class NTHuman
             }
         }
 
-        // 2: heartdamage
-        if ((seenConstMask & (1UL << 2)) == 0 && !stasis && !(canSkipEmptyOrganDamage && (hotMask & (uint)HotGroups.OrganDamageAny) == 0u))
+        if ((seenConstMask & ConstBitHeartDamage) == 0 && !stasis && !(canSkipEmptyOrganDamage && (hotMask & (uint)HotGroups.OrganDamageAny) == 0u))
         {
             if (!(canSkipEmptyOrganDamage && !SnapPresent(gGen, gen, Slots.HeartDamage)))
             {
@@ -148,8 +161,7 @@ public partial class NTHuman
             }
         }
 
-        // 3: kidneydamage
-        if ((seenConstMask & (1UL << 3)) == 0 && !stasis)
+        if ((seenConstMask & ConstBitKidneyDamage) == 0 && !stasis)
         {
             float bp = SnapGlobalStrength(gSnap, gGen, gen, Slots.BloodPressure);
             if (!(canSkipEmptyOrganDamage && bp <= 120f && ((hotMask & (uint)HotGroups.OrganDamageAny) == 0u || !SnapPresent(gGen, gen, Slots.KidneyDamage))))
@@ -166,8 +178,7 @@ public partial class NTHuman
             }
         }
 
-        // 4: liverdamage
-        if ((seenConstMask & (1UL << 4)) == 0 && !stasis && !(canSkipEmptyOrganDamage && (hotMask & (uint)HotGroups.OrganDamageAny) == 0u))
+        if ((seenConstMask & ConstBitLiverDamage) == 0 && !stasis && !(canSkipEmptyOrganDamage && (hotMask & (uint)HotGroups.OrganDamageAny) == 0u))
         {
             if (!(canSkipEmptyOrganDamage && !SnapPresent(gGen, gen, Slots.LiverDamage)))
             {
@@ -183,8 +194,7 @@ public partial class NTHuman
             }
         }
 
-        // 5: givein
-        if ((seenConstMask & (1UL << 5)) == 0
+        if ((seenConstMask & ConstBitGiveIn) == 0
             && ((hotMask & (uint)HotGroups.GiveInAndStunInputs) != 0u || this.Symptoms.HasAnySymptoms))
         {
             bool needsGiveIn = (this.Symptoms.HasAnySymptoms && HasSymptomFast(Sym.Unconsciousness, "unconsciousness"))
@@ -201,8 +211,7 @@ public partial class NTHuman
             }
         }
 
-        // 6: lockedhands
-        if ((seenConstMask & (1UL << 6)) == 0)
+        if ((seenConstMask & ConstBitLockedHands) == 0)
         {
             ExecuteLockedHandsFast(human, gGen, gen, "lockedhands");
             gSnap = globalSnap;
@@ -211,8 +220,7 @@ public partial class NTHuman
             hotMask = snapHotGroupMask;
         }
 
-        // 7: neurotrauma
-        if ((seenConstMask & (1UL << 7)) == 0 && !stasis)
+        if ((seenConstMask & ConstBitNeurotrauma) == 0 && !stasis)
         {
             if ((hotMask & (uint)HotGroups.NeurotraumaInputs) != 0u
                 || fVals[FloatStat.HealingRate] < 0f
@@ -226,8 +234,7 @@ public partial class NTHuman
             }
         }
 
-        // 8: slowdown
-        if ((seenConstMask & (1UL << 8)) == 0)
+        if ((seenConstMask & ConstBitSlowdown) == 0)
         {
             float slowdown = fVals[FloatStat.Slowdown];
             int slowdownSlot = Slots.Slowdown;
@@ -256,8 +263,7 @@ public partial class NTHuman
             }
         }
 
-        // 9: stun
-        if ((seenConstMask & (1UL << 9)) == 0
+        if ((seenConstMask & ConstBitStun) == 0
             && ((hotMask & (uint)HotGroups.GiveInAndStunInputs) != 0u || this.Symptoms.HasAnySymptoms))
         {
             if (SnapGlobalStrength(gSnap, gGen, gen, Slots.SpinalCordInjury) > 0f
@@ -274,7 +280,6 @@ public partial class NTHuman
             }
         }
 
-        // 10: burnmanager (non-real limb-specific constant)
         if ((hotMask & (uint)HotGroups.BurnInputs) != 0u)
         {
             bool hasBurn = SnapPresent(gGen, gen, Slots.Burn);
@@ -291,8 +296,7 @@ public partial class NTHuman
             }
         }
 
-        // 11: bloodpressure
-        if ((seenConstMask & (1UL << 11)) == 0)
+        if ((seenConstMask & ConstBitBloodPressure) == 0)
         {
             ExecuteBloodPressureFast(charHealth, gSnap, gGen, gen, "bloodpressure");
             gSnap = globalSnap;
@@ -301,8 +305,7 @@ public partial class NTHuman
             hotMask = snapHotGroupMask;
         }
 
-        // 12: hypoxemia
-        if ((seenConstMask & (1UL << 12)) == 0 && !stasis)
+        if ((seenConstMask & ConstBitHypoxemia) == 0 && !stasis)
         {
             float availOxy = fVals[FloatStat.AvailableOxygen];
             if ((hotMask & (uint)HotGroups.HypoxemiaInputs) != 0u
@@ -319,8 +322,7 @@ public partial class NTHuman
             }
         }
 
-        // 13: immunity
-        if ((seenConstMask & (1UL << 13)) == 0)
+        if ((seenConstMask & ConstBitImmunity) == 0)
         {
             int immSlot = Slots.Immunity;
             bool skipImmunity = false;
@@ -343,8 +345,7 @@ public partial class NTHuman
             }
         }
 
-        // 14: onwheelchair
-        if ((seenConstMask & (1UL << 14)) == 0)
+        if ((seenConstMask & ConstBitOnWheelchair) == 0)
         {
             Item? outerWear = GetOuterWearInCycleFast(human);
             bool hasWheelchairMask = (hotMask & (uint)HotGroups.WheelchairOrProne) != 0u;
@@ -382,8 +383,7 @@ public partial class NTHuman
             }
         }
 
-        // 15: forceprone
-        if ((seenConstMask & (1UL << 15)) == 0)
+        if ((seenConstMask & ConstBitForceProne) == 0)
         {
             bool hasProneMask = (hotMask & (uint)HotGroups.WheelchairOrProne) != 0u;
             bool keep = (!hasProneMask || SnapGlobalStrength(gSnap, gGen, gen, Slots.Unconsciousness) <= 0f)

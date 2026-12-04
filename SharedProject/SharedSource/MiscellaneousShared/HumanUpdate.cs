@@ -33,7 +33,6 @@ public class NTHumanUpdate
         UpdateIntervalMonster = high * 3;
     }
 
-    // Exact private static field names preserved for external inspection/reset compatibility.
     private static int TickHigh = 0;
     private static int TickMedium = 0;
     private static int TickLow = 0;

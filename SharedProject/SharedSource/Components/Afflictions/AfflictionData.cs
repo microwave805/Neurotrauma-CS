@@ -1379,7 +1379,7 @@ public class NTAfflictionsToAdd
                 Item? RightHandItem = inv.GetItemAt(6);
                 Item? RightLockItem = RightHandItem != null && RightHandItem.Prefab.Identifier == ArmLockId ? RightHandItem : null;
 
-                // Handcuffs Check (only indices 0..6 count as equipped/held)
+                // Handcuffs Check
                 Item? Handcuffs = null;
                 int maxSlot = Math.Min(6, inv.Capacity - 1);
                 for (int i = 0; i <= maxSlot; i++)

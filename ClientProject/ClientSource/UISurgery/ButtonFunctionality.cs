@@ -87,7 +87,6 @@ namespace Neurotrauma.ClientSource
         private static GUIButton? ContextMenuAnchor;
         private static readonly Dictionary<string, CachedButton> ContextMenuButtons = new Dictionary<string, CachedButton>();
 
-        // Per-frame deduplication cache for inventory item presence checks
         private static readonly Dictionary<Identifier, bool> FrameRequiredItemCache = new Dictionary<Identifier, bool>();
 
         // Cooldown stuff
