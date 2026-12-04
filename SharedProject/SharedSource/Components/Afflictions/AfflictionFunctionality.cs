@@ -487,6 +487,8 @@ public class NTAfflictions
         public string ID { get; private set; } = "";
 
         internal int SlotId = -1;
+        internal int XmlAllSlotId = -1;
+        internal int XmlAllSlotEpoch = -1;
 
         /// <summary>
         /// The main update function of our affliction.

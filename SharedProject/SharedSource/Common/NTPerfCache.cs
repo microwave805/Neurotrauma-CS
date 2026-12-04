@@ -23,6 +23,7 @@ internal static class NTPerfCache
         public readonly bool TargetsHuman;
         public readonly bool CanFastWrite;
         public readonly bool UsesStandardAfflictionCtor;
+        public readonly bool IsStunType;
 
         public StringAfflictionEntry(
             Identifier identifier,
@@ -35,7 +36,8 @@ internal static class NTPerfCache
             bool hasResistanceEffects,
             bool targetsHuman,
             bool canFastWrite,
-            bool usesStandardAfflictionCtor)
+            bool usesStandardAfflictionCtor,
+            bool isStunType)
         {
             Identifier = identifier;
             Prefab = prefab;
@@ -48,6 +50,7 @@ internal static class NTPerfCache
             TargetsHuman = targetsHuman;
             CanFastWrite = canFastWrite;
             UsesStandardAfflictionCtor = usesStandardAfflictionCtor;
+            IsStunType = isStunType;
         }
     }
 
@@ -109,6 +112,7 @@ internal static class NTPerfCache
     private static readonly Dictionary<string, Identifier> identifierCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, AfflictionPrefab> afflictionPrefabCache = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, StringAfflictionEntry> stringAfflictionCache = new(StringComparer.Ordinal);
+    private static StringAfflictionEntry[] entriesByAllSlot = Array.Empty<StringAfflictionEntry>();
     private static readonly Dictionary<AfflictionPrefab, int> allPrefabToSlot = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabAffectsVitality = new(ReferenceEqualityComparer.Instance);
     private static readonly Dictionary<AfflictionPrefab, (bool Value, int EffectsCount)> prefabCanGrantResistance = new(ReferenceEqualityComparer.Instance);
@@ -139,6 +143,58 @@ internal static class NTPerfCache
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => allSlotEpoch;
+    }
+
+    internal static int EntriesByAllSlotLength
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => entriesByAllSlot.Length;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref readonly StringAfflictionEntry GetEntryRefOrNullBySlot(int allSlotId)
+    {
+        StringAfflictionEntry[] table = entriesByAllSlot;
+        if ((uint)allSlotId < (uint)table.Length)
+        {
+            ref readonly StringAfflictionEntry entry = ref table[allSlotId];
+            AfflictionPrefab? p = entry.Prefab;
+            if (p != null && (p.effects?.Count ?? -1) == entry.EffectsCount)
+            {
+                return ref entry;
+            }
+        }
+
+        return ref Unsafe.NullRef<StringAfflictionEntry>();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void StoreEntryBySlot(int allSlotId, in StringAfflictionEntry entry)
+    {
+        if (allSlotId < 0)
+        {
+            return;
+        }
+
+        if (allSlotId >= entriesByAllSlot.Length)
+        {
+            int newLen = entriesByAllSlot.Length == 0 ? 256 : entriesByAllSlot.Length;
+            while (newLen <= allSlotId)
+            {
+                newLen *= 2;
+            }
+            Array.Resize(ref entriesByAllSlot, newLen);
+        }
+
+        entriesByAllSlot[allSlotId] = entry;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void EnsureCachesFreshForCycle()
+    {
+        EnsureVitalityCacheFresh();
+        WellKnownSlots.EnsureFresh();
+        WellKnownSymptoms.EnsureFresh();
     }
 
     internal static class WellKnownSlots
@@ -188,6 +244,103 @@ internal static class NTPerfCache
         public static int Unconsciousness = -1;
         public static int Luabotomy = -1;
 
+        public static int OxygenLow = -1;
+        public static int Psychosis = -1;
+        public static int RespiratoryArrest = -1;
+        public static int FracturedNeck = -1;
+        public static int BrainRemoved = -1;
+        public static int Tamponade = -1;
+        public static int IncreasedHeartrate = -1;
+        public static int InfectedCavity = -1;
+        public static int HeartAttack = -1;
+        public static int HeartDamage = -1;
+        public static int HeartRemoved = -1;
+        public static int KidneyDamage = -1;
+        public static int OrganDamage = -1;
+        public static int Pneumothorax = -1;
+        public static int LuabotomyPurger = -1;
+        public static int StopCreatureAbuse = -1;
+        public static int TShockTimeout = -1;
+        public static int GiveIn = -1;
+        public static int CprBuff = -1;
+        public static int CprBuffAuto = -1;
+        public static int CprFractureBuff = -1;
+        public static int StasisBagOverlay = -1;
+        public static int BodyBagOverlay = -1;
+        public static int LockedHands = -1;
+        public static int AfOpioid = -1;
+        public static int AfAnaesthetic = -1;
+        public static int SafeSurgery = -1;
+        public static int ArtificialVentilation = -1;
+        public static int Stroke = -1;
+        public static int Neurotrauma = -1;
+        public static int Seizure = -1;
+        public static int Coma = -1;
+        public static int NeedleC = -1;
+        public static int AfSaline = -1;
+        public static int AfRingersSolution = -1;
+        public static int AfMannitol = -1;
+        public static int AfImmunosuppressant = -1;
+        public static int AfPressureDrug = -1;
+        public static int AfAntibiotics = -1;
+        public static int CaviClean = -1;
+        public static int TraumaticShock = -1;
+        public static int BalloonedAorta = -1;
+        public static int AorticRupture = -1;
+        public static int InternalBleeding = -1;
+        public static int BoneDamage = -1;
+        public static int CombatStimulant = -1;
+        public static int ShockPain = -1;
+        public static int RetractedSkin = -1;
+        public static int SuturedI = -1;
+        public static int SuturedW = -1;
+        public static int Bleeding = -1;
+        public static int Tourniqueted = -1;
+        public static int ArterialCut = -1;
+        public static int Gangrene = -1;
+        public static int Iced = -1;
+        public static int Ointmented = -1;
+        public static int InfectedWound = -1;
+        public static int ForeignBody = -1;
+        public static int FirstDegreeBurn = -1;
+        public static int SecondDegreeBurn = -1;
+        public static int ThirdDegreeBurn = -1;
+        public static int AcidBurn = -1;
+        public static int Lacerations = -1;
+        public static int GunshotWound = -1;
+        public static int ExplosionDamage = -1;
+        public static int BiteWounds = -1;
+        public static int BluntTrauma = -1;
+        public static int InternalDamage = -1;
+        public static int BloodPressure = -1;
+        public static int Alkalosis = -1;
+        public static int Acidosis = -1;
+        public static int HemoTransfusionShock = -1;
+        public static int Immunity = -1;
+        public static int ShortnessOfBreath = -1;
+        public static int OnWheelchair = -1;
+        public static int Hyperventilation = -1;
+        public static int Hypoventilation = -1;
+        public static int Concussion = -1;
+        public static int Inflammation = -1;
+        public static int Spasm = -1;
+        public static int LayTable = -1;
+        public static int HealDamage = -1;
+        public static int HuskInfection = -1;
+        public static int HuskInfectionResistance = -1;
+        public static int Paralysis = -1;
+        public static int RlCyber = -1;
+        public static int TriggerSymRespiratoryArrest = -1;
+        public static int TriggerSymSeizure = -1;
+        public static int TriggerSymStroke = -1;
+        public static int TriggerSymComa = -1;
+        public static int TriggerSymCardiacArrest = -1;
+
+        internal static void Invalidate()
+        {
+            syncedEpoch = -1;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void EnsureFresh()
         {
@@ -203,6 +356,7 @@ internal static class NTPerfCache
         private static void Rebuild()
         {
             EnsurePrefabCollectionFresh();
+            EnsureVitalityCacheFresh();
 
             AfThiamine = ResolveSlot("afthiamine");
             Sepsis = ResolveSlot("sepsis");
@@ -246,14 +400,219 @@ internal static class NTPerfCache
             Unconsciousness = ResolveSlot("unconsciousness");
             Luabotomy = ResolveSlot("luabotomy");
 
+            OxygenLow = ResolveSlot("oxygenlow");
+            Psychosis = ResolveSlot("psychosis");
+            RespiratoryArrest = ResolveSlot("respiratoryarrest");
+            FracturedNeck = ResolveSlot("fracturedneck");
+            BrainRemoved = ResolveSlot("brainremoved");
+            Tamponade = ResolveSlot("tamponade");
+            IncreasedHeartrate = ResolveSlot("increasedheartrate");
+            InfectedCavity = ResolveSlot("infectedcavity");
+            HeartAttack = ResolveSlot("heartattack");
+            HeartDamage = ResolveSlot("heartdamage");
+            HeartRemoved = ResolveSlot("heartremoved");
+            KidneyDamage = ResolveSlot("kidneydamage");
+            OrganDamage = ResolveSlot("organdamage");
+            Pneumothorax = ResolveSlot("pneumothorax");
+            LuabotomyPurger = ResolveSlot("luabotomypurger");
+            StopCreatureAbuse = ResolveSlot("stopcreatureabuse");
+            TShockTimeout = ResolveSlot("tshocktimeout");
+            GiveIn = ResolveSlot("givein");
+            CprBuff = ResolveSlot("cpr_buff");
+            CprBuffAuto = ResolveSlot("cpr_buff_auto");
+            CprFractureBuff = ResolveSlot("cpr_fracturebuff");
+            StasisBagOverlay = ResolveSlot("stasisbagoverlay");
+            BodyBagOverlay = ResolveSlot("bodybagoverlay");
+            LockedHands = ResolveSlot("lockedhands");
+            AfOpioid = ResolveSlot("afopioid");
+            AfAnaesthetic = ResolveSlot("afanaesthetic");
+            SafeSurgery = ResolveSlot("safesurgery");
+            ArtificialVentilation = ResolveSlot("artificialventilation");
+            Stroke = ResolveSlot("stroke");
+            Neurotrauma = ResolveSlot("neurotrauma");
+            Seizure = ResolveSlot("seizure");
+            Coma = ResolveSlot("coma");
+            NeedleC = ResolveSlot("needlec");
+            AfSaline = ResolveSlot("afsaline");
+            AfRingersSolution = ResolveSlot("afringerssolution");
+            AfMannitol = ResolveSlot("afmannitol");
+            AfImmunosuppressant = ResolveSlot("afimmunosuppressant");
+            AfPressureDrug = ResolveSlot("afpressuredrug");
+            AfAntibiotics = ResolveSlot("afantibiotics");
+            CaviClean = ResolveSlot("caviclean");
+            TraumaticShock = ResolveSlot("traumaticshock");
+            BalloonedAorta = ResolveSlot("balloonedaorta");
+            AorticRupture = ResolveSlot("aorticrupture");
+            InternalBleeding = ResolveSlot("internalbleeding");
+            BoneDamage = ResolveSlot("bonedamage");
+            CombatStimulant = ResolveSlot("combatstimulant");
+            ShockPain = ResolveSlot("shockpain");
+            RetractedSkin = ResolveSlot("retractedskin");
+            SuturedI = ResolveSlot("suturedi");
+            SuturedW = ResolveSlot("suturedw");
+            Bleeding = ResolveSlot("bleeding");
+            Tourniqueted = ResolveSlot("tourniqueted");
+            ArterialCut = ResolveSlot("arterialcut");
+            Gangrene = ResolveSlot("gangrene");
+            Iced = ResolveSlot("iced");
+            Ointmented = ResolveSlot("ointmented");
+            InfectedWound = ResolveSlot("infectedwound");
+            ForeignBody = ResolveSlot("foreignbody");
+            FirstDegreeBurn = ResolveSlot("firstdegreeburn");
+            SecondDegreeBurn = ResolveSlot("seconddegreeburn");
+            ThirdDegreeBurn = ResolveSlot("thirddegreeburn");
+            AcidBurn = ResolveSlot("acidburn");
+            Lacerations = ResolveSlot("lacerations");
+            GunshotWound = ResolveSlot("gunshotwound");
+            ExplosionDamage = ResolveSlot("explosiondamage");
+            BiteWounds = ResolveSlot("bitewounds");
+            BluntTrauma = ResolveSlot("blunttrauma");
+            InternalDamage = ResolveSlot("internaldamage");
+            BloodPressure = ResolveSlot("bloodpressure");
+            Alkalosis = ResolveSlot("alkalosis");
+            Acidosis = ResolveSlot("acidosis");
+            HemoTransfusionShock = ResolveSlot("hemotransfusionshock");
+            Immunity = ResolveSlot("immunity");
+            ShortnessOfBreath = ResolveSlot("shortnessofbreath");
+            OnWheelchair = ResolveSlot("onwheelchair");
+            Hyperventilation = ResolveSlot("hyperventilation");
+            Hypoventilation = ResolveSlot("hypoventilation");
+            Concussion = ResolveSlot("concussion");
+            Inflammation = ResolveSlot("inflammation");
+            Spasm = ResolveSlot("spasm");
+            LayTable = ResolveSlot("laytable");
+            HealDamage = ResolveSlot("healdamage");
+            HuskInfection = ResolveSlot("huskinfection");
+            HuskInfectionResistance = ResolveSlot("huskinfectionresistance");
+            Paralysis = ResolveSlot("paralysis");
+            RlCyber = ResolveSlot("rl_cyber");
+            TriggerSymRespiratoryArrest = ResolveSlot("triggersym_respiratoryarrest");
+            TriggerSymSeizure = ResolveSlot("triggersym_seizure");
+            TriggerSymStroke = ResolveSlot("triggersym_stroke");
+            TriggerSymComa = ResolveSlot("triggersym_coma");
+            TriggerSymCardiacArrest = ResolveSlot("triggersym_cardiacarrest");
+
             syncedEpoch = allSlotEpoch;
             syncedPrefabsCount = AfflictionPrefab.Prefabs.prefabs.Count;
         }
 
         private static int ResolveSlot(string id)
         {
-            AfflictionPrefab? prefab = GetAfflictionPrefab(id);
-            return prefab != null ? GetAllPrefabSlotId(prefab) : -1;
+            return TryGetStringAfflictionEntry(id, out StringAfflictionEntry entry) ? entry.AllSlotId : -1;
+        }
+    }
+
+    internal static class WellKnownSymptoms
+    {
+        private static int syncedIndexEpoch = -1;
+
+        public static NTAfflictions.NTAfflictionPrefab? Unconsciousness;
+        public static NTAfflictions.NTAfflictionPrefab? Hyperventilation;
+        public static NTAfflictions.NTAfflictionPrefab? Hypoventilation;
+        public static NTAfflictions.NTAfflictionPrefab? ShortnessOfBreath;
+        public static NTAfflictions.NTAfflictionPrefab? Cough;
+        public static NTAfflictions.NTAfflictionPrefab? Headache;
+        public static NTAfflictions.NTAfflictionPrefab? Lightheadedness;
+        public static NTAfflictions.NTAfflictionPrefab? BlurredVision;
+        public static NTAfflictions.NTAfflictionPrefab? PaleSkin;
+        public static NTAfflictions.NTAfflictionPrefab? Confusion;
+        public static NTAfflictions.NTAfflictionPrefab? Weakness;
+        public static NTAfflictions.NTAfflictionPrefab? ChestPain;
+        public static NTAfflictions.NTAfflictionPrefab? AbdominalPain;
+        public static NTAfflictions.NTAfflictionPrefab? AbdominalDiscomfort;
+        public static NTAfflictions.NTAfflictionPrefab? NauseaNt;
+        public static NTAfflictions.NTAfflictionPrefab? Nausea;
+        public static NTAfflictions.NTAfflictionPrefab? Vomiting;
+        public static NTAfflictions.NTAfflictionPrefab? VomitingBlood;
+        public static NTAfflictions.NTAfflictionPrefab? Fever;
+        public static NTAfflictions.NTAfflictionPrefab? Sweating;
+        public static NTAfflictions.NTAfflictionPrefab? Palpitations;
+        public static NTAfflictions.NTAfflictionPrefab? LegSwelling;
+        public static NTAfflictions.NTAfflictionPrefab? Bloating;
+        public static NTAfflictions.NTAfflictionPrefab? Jaundice;
+        public static NTAfflictions.NTAfflictionPrefab? Craving;
+        public static NTAfflictions.NTAfflictionPrefab? Wheezing;
+        public static NTAfflictions.NTAfflictionPrefab? IntensePain;
+        public static NTAfflictions.NTAfflictionPrefab? OnWheelchair;
+        public static NTAfflictions.NTAfflictionPrefab? ForceProne;
+        public static NTAfflictions.NTAfflictionPrefab? LockLeftArm;
+        public static NTAfflictions.NTAfflictionPrefab? LockRightArm;
+        public static NTAfflictions.NTAfflictionPrefab? LockLeftLeg;
+        public static NTAfflictions.NTAfflictionPrefab? LockRightLeg;
+
+        internal static void Invalidate()
+        {
+            syncedIndexEpoch = -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void EnsureFresh()
+        {
+            NTAfflictionIndex.EnsureFresh();
+            if (syncedIndexEpoch == NTAfflictionIndex.IndexEpoch)
+            {
+                return;
+            }
+
+            Rebuild();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Rebuild()
+        {
+            var registry = NTAfflictions.NTAfflictionsPrefabRegistry;
+
+            Unconsciousness = ResolveSymptom(registry, "unconsciousness");
+            Hyperventilation = ResolveSymptom(registry, "hyperventilation");
+            Hypoventilation = ResolveSymptom(registry, "hypoventilation");
+            ShortnessOfBreath = ResolveSymptom(registry, "shortnessofbreath");
+            Cough = ResolveSymptom(registry, "cough");
+            Headache = ResolveSymptom(registry, "headache");
+            Lightheadedness = ResolveSymptom(registry, "lightheadedness");
+            BlurredVision = ResolveSymptom(registry, "blurredvision");
+            PaleSkin = ResolveSymptom(registry, "paleskin");
+            Confusion = ResolveSymptom(registry, "confusion");
+            Weakness = ResolveSymptom(registry, "weakness");
+            ChestPain = ResolveSymptom(registry, "chestpain");
+            AbdominalPain = ResolveSymptom(registry, "abdominalpain");
+            AbdominalDiscomfort = ResolveSymptom(registry, "abdominaldiscomfort");
+            NauseaNt = ResolveSymptom(registry, "nausea_nt");
+            Nausea = ResolveSymptom(registry, "nausea");
+            Vomiting = ResolveSymptom(registry, "vomiting");
+            VomitingBlood = ResolveSymptom(registry, "vomitingblood");
+            Fever = ResolveSymptom(registry, "fever");
+            Sweating = ResolveSymptom(registry, "sweating");
+            Palpitations = ResolveSymptom(registry, "palpitations");
+            LegSwelling = ResolveSymptom(registry, "legswelling");
+            Bloating = ResolveSymptom(registry, "bloating");
+            Jaundice = ResolveSymptom(registry, "jaundice");
+            Craving = ResolveSymptom(registry, "craving");
+            Wheezing = ResolveSymptom(registry, "wheezing");
+            IntensePain = ResolveSymptom(registry, "intensepain");
+            OnWheelchair = ResolveSymptom(registry, "onwheelchair");
+            ForceProne = ResolveSymptom(registry, "forceprone");
+            LockLeftArm = ResolveSymptom(registry, "lockleftarm");
+            LockRightArm = ResolveSymptom(registry, "lockrightarm");
+            LockLeftLeg = ResolveSymptom(registry, "lockleftleg");
+            LockRightLeg = ResolveSymptom(registry, "lockrightleg");
+
+            syncedIndexEpoch = NTAfflictionIndex.IndexEpoch;
+        }
+
+        private static NTAfflictions.NTAfflictionPrefab? ResolveSymptom(
+            Dictionary<string, NTAfflictions.NTAfflictionPrefab> registry,
+            string id)
+        {
+            if (registry.TryGetValue(id, out NTAfflictions.NTAfflictionPrefab? prefab))
+            {
+                if (prefab.Real)
+                {
+                    TryGetStringAfflictionEntry(id, out _);
+                }
+                return prefab;
+            }
+
+            return null;
         }
     }
 
@@ -279,6 +638,12 @@ internal static class NTPerfCache
     internal static void NotifyVitalityAfflictionsChanged()
     {
         vitalityListVersion++;
+        if (entriesByAllSlot.Length > 0)
+        {
+            Array.Clear(entriesByAllSlot, 0, entriesByAllSlot.Length);
+        }
+        WellKnownSlots.Invalidate();
+        WellKnownSymptoms.Invalidate();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -320,6 +685,12 @@ internal static class NTPerfCache
 
         prefabAffectsVitality.Clear();
         stringAfflictionCache.Clear();
+        if (entriesByAllSlot.Length > 0)
+        {
+            Array.Clear(entriesByAllSlot, 0, entriesByAllSlot.Length);
+        }
+        WellKnownSlots.Invalidate();
+        WellKnownSymptoms.Invalidate();
         vitalityListSyncedVersion = vitalityListVersion;
         vitalityListSyncedCount = vitalityList.Count;
     }
@@ -587,7 +958,8 @@ internal static class NTPerfCache
                 hasResistanceEffects: true,
                 targetsHuman: false,
                 canFastWrite: false,
-                usesStandardAfflictionCtor: false);
+                usesStandardAfflictionCtor: false,
+                isStunType: false);
             return false;
         }
 
@@ -625,7 +997,8 @@ internal static class NTPerfCache
                 hasResistanceEffects: true,
                 targetsHuman: false,
                 canFastWrite: false,
-                usesStandardAfflictionCtor: false);
+                usesStandardAfflictionCtor: false,
+                isStunType: false);
             return false;
         }
 
@@ -656,8 +1029,8 @@ internal static class NTPerfCache
             }
         }
 
+        bool isStunType = prefab.AfflictionType == AfflictionPrefab.StunType;
         bool canFastWrite = targetsHuman
-            && prefab.AfflictionType != AfflictionPrefab.StunType
             && prefab.AfflictionType != AfflictionPrefab.EMPType;
 
         ConstructorInfo? ctor = prefab.constructor;
@@ -679,9 +1052,11 @@ internal static class NTPerfCache
             hasResistance,
             targetsHuman,
             canFastWrite,
-            usesStandardAfflictionCtor);
+            usesStandardAfflictionCtor,
+            isStunType);
 
         stringAfflictionCache[id] = entry;
+        StoreEntryBySlot(allSlotId, in entry);
         return true;
     }
 
@@ -953,6 +1328,10 @@ internal static class NTPerfCache
     {
         afflictionPrefabCache.Clear();
         stringAfflictionCache.Clear();
+        if (entriesByAllSlot.Length > 0)
+        {
+            Array.Clear(entriesByAllSlot, 0, entriesByAllSlot.Length);
+        }
         prefabAffectsVitality.Clear();
         prefabCanGrantResistance.Clear();
         allPrefabToSlot.Clear();
@@ -962,6 +1341,8 @@ internal static class NTPerfCache
         allSlotCount = 0;
         allSlotEpoch++;
         vitalityListVersion++;
+        WellKnownSlots.Invalidate();
+        WellKnownSymptoms.Invalidate();
         NTAfflictionIndex.Invalidate();
         EventHookInspector.InvalidateHarmonyCache();
     }
@@ -1155,6 +1536,8 @@ internal static class NTPerfCache
             if ((uint)entry.SlotId < (uint)Slots.Length)
             {
                 ref SlotEntry slot = ref Slots[entry.SlotId];
+                slot.Prefab.XmlAllSlotId = GetAllPrefabSlotId(xmlPrefab);
+                slot.Prefab.XmlAllSlotEpoch = allSlotEpoch;
                 slot = new SlotEntry(
                     slot.Id,
                     slot.Prefab,
@@ -1199,6 +1582,16 @@ internal static class NTPerfCache
 
                 Identifier identifier = GetIdentifier(id);
                 AfflictionPrefab? xmlPrefab = GetAfflictionPrefab(id);
+                if (xmlPrefab != null)
+                {
+                    ntPrefab.XmlAllSlotId = GetAllPrefabSlotId(xmlPrefab);
+                    ntPrefab.XmlAllSlotEpoch = allSlotEpoch;
+                }
+                else
+                {
+                    ntPrefab.XmlAllSlotId = -1;
+                    ntPrefab.XmlAllSlotEpoch = -1;
+                }
                 LimbType indicatorLimb = xmlPrefab != null ? xmlPrefab.IndicatorLimb : LimbType.None;
                 LimbType normalizedIndicatorLimb = NormalizeLimbTypeFast(indicatorLimb);
                 bool isConst = constantIds.Contains(id);

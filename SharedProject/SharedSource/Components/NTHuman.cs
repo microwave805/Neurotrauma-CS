@@ -186,7 +186,7 @@ public class NTHuman
 
     public void UpdateStats(float deltaTime)
     {
-        NTPerfCache.WellKnownSlots.EnsureFresh();
+        NTPerfCache.EnsureCachesFreshForCycle();
 
         if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.UpdateStats"))
         {
@@ -513,6 +513,7 @@ public class NTHuman
     private bool limbsHaveStandardHealthIndices;
     private Limb[]? cachedLimbsRef;
     private Limb?[]? cachedLimbsByType;
+    private Limb? cachedTorsoLimb;
     private bool hasMultipleLimbsOfSameType;
     private LimbType[]? limbHealthNormalizedTypes;
     private byte severedMask;
@@ -557,6 +558,16 @@ public class NTHuman
         get => cycleDepth > 0;
     }
 
+    internal bool HasValidTorsoLimb
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            Limb? torso = cachedTorsoLimb;
+            return torso != null && !torso.Removed;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetActiveCycle(Character? target, [NotNullWhen(true)] out NTHuman? activeHuman)
     {
@@ -584,7 +595,7 @@ public class NTHuman
         cycleManagedByHooks = managedByHooks;
         vitalityDirty = false;
 
-        NTPerfCache.WellKnownSlots.EnsureFresh();
+        NTPerfCache.EnsureCachesFreshForCycle();
         RefreshCycleState();
 
         ActiveCycleCharacter = this.Human;
@@ -976,10 +987,105 @@ public class NTHuman
         return HF.HasAfflictionLimb(this.Human, fallbackId, limbType, minAmount);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetGlobalAfflictionFast(int allSlotId, string fallbackId, float strength, Character? aggressor = null)
+    {
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                HF.SetGlobalAfflictionInCycle(this, in entry, fallbackId, strength, aggressor);
+                return;
+            }
+        }
+
+        HF.SetAffliction(this.Human, fallbackId, strength, aggressor);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddGlobalAfflictionFast(int allSlotId, string fallbackId, float delta, Character? aggressor = null)
+    {
+        if (delta == 0f)
+        {
+            return;
+        }
+
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                HF.AddGlobalAfflictionInCycle(this, in entry, fallbackId, delta, aggressor);
+                return;
+            }
+        }
+
+        HF.AddAffliction(this.Human, fallbackId, delta, aggressor);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetLimbAfflictionFast(int allSlotId, string fallbackId, LimbType limb, float strength, Character? aggressor = null)
+    {
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                HF.SetLimbAfflictionInCycle(this, in entry, fallbackId, limb, strength, aggressor);
+                return;
+            }
+        }
+
+        HF.SetAfflictionLimb(this.Human, fallbackId, limb, strength, aggressor);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddLimbAfflictionFast(int allSlotId, string fallbackId, LimbType limb, float delta, Character? aggressor = null)
+    {
+        if (delta == 0f)
+        {
+            return;
+        }
+
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                HF.AddLimbAfflictionInCycle(this, in entry, fallbackId, limb, delta, aggressor);
+                return;
+            }
+        }
+
+        HF.AddAfflictionLimb(this.Human, fallbackId, limb, delta, aggressor);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal float GetResistanceFast(int allSlotId, string fallbackId, LimbType limbType = LimbType.Torso)
+    {
+        if (cycleDepth > 0)
+        {
+            ref readonly NTPerfCache.StringAfflictionEntry entry = ref NTPerfCache.GetEntryRefOrNullBySlot(allSlotId);
+            if (!Unsafe.IsNullRef(ref Unsafe.AsRef(in entry)))
+            {
+                Character? target = this.Human;
+                CharacterHealth? charHealth = target?.CharacterHealth;
+                if (charHealth != null)
+                {
+                    return GetResistanceInCycle(charHealth, entry.Prefab!, limbType);
+                }
+            }
+        }
+
+        return HF.GetResistance(this.Human, fallbackId, limbType);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void RefreshCycleStateAfterExternalCall()
     {
         SyncBuiltinStatsFromDicts();
+        NTPerfCache.EnsureCachesFreshForCycle();
         if (cycleDepth > 0)
         {
             RefreshCycleState();
@@ -1075,6 +1181,9 @@ public class NTHuman
 
                 limbHealthNormalizedTypes = map;
                 cachedLimbsRef = limbs;
+                cachedTorsoLimb = !hasMultipleLimbsOfSameType && cachedLimbsByType != null
+                    ? cachedLimbsByType[(int)LimbType.Torso]
+                    : null;
             }
 
             hasStandardLimbHealths = lhCount == 6 && limbsHaveStandardHealthIndices;
@@ -1083,6 +1192,7 @@ public class NTHuman
         {
             severedMask = 0;
             hasStandardLimbHealths = false;
+            cachedTorsoLimb = null;
         }
 
         CharacterParams? charParams = character.Params;
@@ -1700,18 +1810,19 @@ public class NTHuman
         // Should be updated ? Not present ? Set it as default value
         if (aff.DefaultStrength != 0)
         {
+            int xmlSlot = aff.XmlAllSlotEpoch == NTPerfCache.AllSlotEpoch ? aff.XmlAllSlotId : -1;
             if (aff.LimbSpecific)
             {
-                if (!this.HasAfflictionLimb(affID, limb))
+                if (!this.HasLimbAfflictionFast(xmlSlot, limb, affID))
                 {
-                    this.SetAfflictionLimb(affID, limb, aff.DefaultStrength);
+                    this.SetLimbAfflictionFast(xmlSlot, affID, limb, aff.DefaultStrength);
                 }
             }
             else
             {
-                if (!this.HasAffliction(affID))
+                if (!this.HasGlobalAfflictionFast(xmlSlot, affID))
                 {
-                    this.SetAffliction(affID, aff.DefaultStrength);
+                    this.SetGlobalAfflictionFast(xmlSlot, affID, aff.DefaultStrength);
                 }
             }
         }
@@ -1802,7 +1913,7 @@ public class NTHuman
 
     public void PostHook(float deltaTime)
     {
-        NTPerfCache.WellKnownSlots.EnsureFresh();
+        NTPerfCache.EnsureCachesFreshForCycle();
         FlushVitalityIfDirty();
 
         if (NTPerfCache.HasEventSubscribers(EventService, "Neurotrauma.HumanUpdate.PostHook"))
@@ -1814,7 +1925,7 @@ public class NTHuman
         float slowdownStrength = Math.Clamp(100f * (1f - GetFloatStatFast(NTStats.BuiltinFloatSlot.SpeedMultiplier)), 0f, 100f);
         if (slowdownStrength > 0f || HasAnyAfflictionInSnap(NTPerfCache.WellKnownSlots.Slowdown))
         {
-            SetAffliction("slowdown", slowdownStrength);
+            SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Slowdown, "slowdown", slowdownStrength);
         }
 
         if (this.Human != null && this.Human.IdFreed == false)
@@ -1825,8 +1936,8 @@ public class NTHuman
 
             if (this.Human.Health < 0)
             {
-                SetSymptomTrue("unconsciousness", 2);
-                SetAffliction("unconsciousness", 100);
+                SetSymptomTrueFast(NTPerfCache.WellKnownSymptoms.Unconsciousness, "unconsciousness", 2);
+                SetGlobalAfflictionFast(NTPerfCache.WellKnownSlots.Unconsciousness, "unconsciousness", 100f);
             }
 
             SetFloatStatFast(NTStats.BuiltinFloatSlot.SpeedMultiplier, 1f);
@@ -1852,6 +1963,51 @@ public class NTHuman
     #region Symptoms
 
     // ========== SYMPTOMS ==========
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetSymptomTrueFast(NTAfflictionPrefab? cachedPrefab, string fallbackId, int duration, LimbType limb = LimbType.None)
+    {
+        if (cachedPrefab != null)
+        {
+            this.SetSymptomTrue(cachedPrefab, duration, limb);
+            return;
+        }
+
+        this.SetSymptomTrue(fallbackId, duration, limb);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetSymptomFalseFast(NTAfflictionPrefab? cachedPrefab, string fallbackId, LimbType limb = LimbType.None)
+    {
+        if (cachedPrefab != null)
+        {
+            if (cachedPrefab.Symptom && !this.Symptoms.HasAnySymptoms)
+            {
+                return;
+            }
+
+            this.SetSymptomFalse(cachedPrefab, limb);
+            return;
+        }
+
+        this.SetSymptomFalse(fallbackId, limb);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasSymptomFast(NTAfflictionPrefab? cachedPrefab, string fallbackId, LimbType limb = LimbType.None)
+    {
+        if (!this.Symptoms.HasAnySymptoms)
+        {
+            return false;
+        }
+
+        if (cachedPrefab != null)
+        {
+            return this.HasSymptom(cachedPrefab, limb);
+        }
+
+        return this.HasSymptom(fallbackId, limb);
+    }
 
     /// <summary>
     /// Make a symptom visible for the given Duration on the given Character. The duration is in amount of HumanUpdate cycles (should be 2s by default); the recommended Duration is 2. The LimbType is only relevant if the affliction is limbspecific.
@@ -2058,13 +2214,14 @@ public class NTHuman
                 return;
             }
 
+            int xmlSlot = Aff.XmlAllSlotEpoch == NTPerfCache.AllSlotEpoch ? Aff.XmlAllSlotId : -1;
             if (Aff.LimbSpecific)
             {
-                this.Human.SetAfflictionLimb(Aff.ID, limb, (float)Aff.MaxStrength);
+                this.Human.SetLimbAfflictionFast(xmlSlot, Aff.ID, limb, (float)Aff.MaxStrength);
             }
             else
             {
-                this.Human.SetAffliction(Aff.ID, (float) Aff.MaxStrength);
+                this.Human.SetGlobalAfflictionFast(xmlSlot, Aff.ID, (float)Aff.MaxStrength);
             }
 
         }
@@ -2086,13 +2243,14 @@ public class NTHuman
                     return;
                 }
 
+                int xmlSlot = Aff.XmlAllSlotEpoch == NTPerfCache.AllSlotEpoch ? Aff.XmlAllSlotId : -1;
                 if (Aff.LimbSpecific)
                 {
-                    this.Human.SetAfflictionLimb(Aff.ID, limb, 0);
+                    this.Human.SetLimbAfflictionFast(xmlSlot, Aff.ID, limb, 0f);
                 }
                 else
                 {
-                    this.Human.SetAffliction(Aff.ID, 0);
+                    this.Human.SetGlobalAfflictionFast(xmlSlot, Aff.ID, 0f);
                 }
             }
 
@@ -2137,13 +2295,14 @@ public class NTHuman
 
                 if (affliction.Real)
                 {
+                    int xmlSlot = affliction.XmlAllSlotEpoch == NTPerfCache.AllSlotEpoch ? affliction.XmlAllSlotId : -1;
                     if (Limb.HasValue)
                     {
-                        this.Human.SetAfflictionLimb(affliction.ID, Limb.Value, 0);
+                        this.Human.SetLimbAfflictionFast(xmlSlot, affliction.ID, Limb.Value, 0f);
                     }
                     else
                     {
-                        this.Human.SetAffliction(affliction.ID, 0);
+                        this.Human.SetGlobalAfflictionFast(xmlSlot, affliction.ID, 0f);
                     }
                 }
 

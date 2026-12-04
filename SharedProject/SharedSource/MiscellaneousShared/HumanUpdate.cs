@@ -81,6 +81,7 @@ public class NTHumanUpdate
         }
 
         NTPerfCache.EnsurePrefabCollectionFresh();
+        NTPerfCache.EnsureCachesFreshForCycle();
 
         int remainingTicks = Math.Max(1, UpdateIntervalHigh - TickHigh);
         int prioMask = 1 << (int)AfflictionPriority.HIGH;

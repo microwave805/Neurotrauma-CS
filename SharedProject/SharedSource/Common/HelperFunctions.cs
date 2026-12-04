@@ -1316,14 +1316,10 @@ namespace Neurotrauma
         /// </summary>
         /// <param name="Value">The value to convert.</param>
         /// <returns>0 or the original value.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float NormalizeFloat(float Value)
         {
-            if (IsNaNOrInfinity((double)Value))
-            {
-                return 0;
-            }
-
-            return Value;
+            return float.IsFinite(Value) ? Value : 0f;
         }
 
         /// <summary>
@@ -1401,7 +1397,7 @@ namespace Neurotrauma
             NTHuman activeHuman,
             in NTPerfCache.StringAfflictionEntry entry,
             AfflictionPrefab prefab,
-            Limb realLimb,
+            Limb? realLimb,
             Affliction? existing,
             float strength,
             float resistance,
@@ -1428,14 +1424,24 @@ namespace Neurotrauma
 
                 float innerResistance = !activeHuman.HasAnyResistanceAffliction
                     ? resistance
-                    : NTPerfCache.GetResistanceFast(charHealth, prefab, prefab.LimbSpecific ? realLimb.type : LimbType.None);
+                    : NTPerfCache.GetResistanceFast(charHealth, prefab, prefab.LimbSpecific ? realLimb!.type : LimbType.None);
                 appliedStrength = scaled * (100f / charHealth.MaxVitality) * (1f - innerResistance);
+            }
+
+            if (entry.IsStunType && (double)appliedStrength < 1.0 / 60.0 && charHealth.Stun <= 0f)
+            {
+                return;
             }
 
             if (existing != null)
             {
                 float nextStrength = allowStacking ? appliedStrength + existing.Strength : appliedStrength;
-                existing.Strength = Math.Min(prefab.MaxStrength, nextStrength);
+                float clampedStrength = Math.Min(prefab.MaxStrength, nextStrength);
+                existing.Strength = clampedStrength;
+                if (ReferenceEquals(existing, charHealth.stunAffliction))
+                {
+                    target.SetStun(clampedStrength, allowStunDecrease: true, isNetworkMessage: true);
+                }
                 existing.Duration = prefab.Duration;
                 if (aggressor != null)
                 {
@@ -1461,7 +1467,7 @@ namespace Neurotrauma
             }
 
             Affliction added = NTPerfCache.InstantiateFast(in entry, Math.Min(prefab.MaxStrength, appliedStrength), aggressor);
-            CharacterHealth.LimbHealth? lh = prefab.LimbSpecific ? charHealth.limbHealths[realLimb.HealthIndex] : null;
+            CharacterHealth.LimbHealth? lh = prefab.LimbSpecific ? charHealth.limbHealths[realLimb!.HealthIndex] : null;
             charHealth.afflictions.Add(added, lh!);
             AchievementManager.OnAfflictionReceived(added, target);
             MedicalClinic.OnAfflictionCountChanged(target);
@@ -1759,6 +1765,213 @@ namespace Neurotrauma
             SetAfflictionLimb(Target, AfflictionID, LimbType.Torso, NormalizeFloat(Strength), Aggressor == null ? Target : Aggressor, PreviousStrength);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void SetGlobalAfflictionInCycle(
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            string fallbackId,
+            float strength,
+            Character? aggressor)
+        {
+            Character target = activeHuman.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            AfflictionPrefab? prefab = entry.Prefab;
+            if (prefab == null || target == null || charHealth == null)
+            {
+                SetAfflictionLimbCore(target!, fallbackId, in entry, LimbType.Torso, NormalizeFloat(strength), aggressor ?? target, activeHuman);
+                return;
+            }
+
+            Character resolvedAggressor = aggressor ?? target;
+            float normalizedStrength = NormalizeFloat(strength);
+
+            if (prefab.LimbSpecific)
+            {
+                SetAfflictionLimbCore(target, fallbackId, in entry, LimbType.Torso, normalizedStrength, resolvedAggressor, activeHuman);
+                return;
+            }
+
+            if (!activeHuman.HasValidTorsoLimb)
+            {
+                if (activeHuman.GetCachedLimb(LimbType.Torso, excludeSevered: false) == null)
+                {
+                    return;
+                }
+            }
+
+            Affliction? existing = activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
+            SetGlobalAfflictionWithExistingInCycle(target, charHealth, activeHuman, in entry, prefab, existing, normalizedStrength, resolvedAggressor);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void AddGlobalAfflictionInCycle(
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            string fallbackId,
+            float delta,
+            Character? aggressor)
+        {
+            if (delta == 0f)
+            {
+                return;
+            }
+
+            Character target = activeHuman.Human;
+            CharacterHealth? charHealth = target?.CharacterHealth;
+            AfflictionPrefab? prefab = entry.Prefab;
+            if (prefab == null || target == null || charHealth == null)
+            {
+                AddAffliction(target!, fallbackId, delta, aggressor);
+                return;
+            }
+
+            Character resolvedAggressor = aggressor ?? target;
+            Affliction? existing = activeHuman.GetGlobalSnap(charHealth, entry.AllSlotId);
+            float prev = existing == null ? 0f : NormalizeFloat(existing.Strength);
+            float next = NormalizeFloat(prev + delta);
+
+            if (prefab.LimbSpecific)
+            {
+                SetAfflictionLimbCore(target, fallbackId, in entry, LimbType.Torso, next, resolvedAggressor, activeHuman);
+                return;
+            }
+
+            if (!activeHuman.HasValidTorsoLimb)
+            {
+                if (activeHuman.GetCachedLimb(LimbType.Torso, excludeSevered: false) == null)
+                {
+                    return;
+                }
+            }
+
+            SetGlobalAfflictionWithExistingInCycle(target, charHealth, activeHuman, in entry, prefab, existing, next, resolvedAggressor);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SetGlobalAfflictionWithExistingInCycle(
+            Character target,
+            CharacterHealth charHealth,
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            AfflictionPrefab prefab,
+            Affliction? existing,
+            float normalizedStrength,
+            Character resolvedAggressor)
+        {
+            if (existing == null)
+            {
+                if (normalizedStrength <= 0f)
+                {
+                    return;
+                }
+            }
+            else if (prefab.Duration == 0f && !ReferenceEquals(existing, charHealth.stunAffliction) && existing is not AfflictionHusk)
+            {
+                if (normalizedStrength <= 0f && existing.Strength <= 0f)
+                {
+                    if (ReferenceEquals(resolvedAggressor, target) || ReferenceEquals(existing.Source, resolvedAggressor))
+                    {
+                        return;
+                    }
+                }
+                else if (charHealth.MaxVitality == 100f && normalizedStrength > 0f)
+                {
+                    float expected = Math.Clamp(normalizedStrength, 0f, prefab.MaxStrength);
+                    if (existing.Strength == expected && (ReferenceEquals(resolvedAggressor, target) || ReferenceEquals(existing.Source, resolvedAggressor)))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            float resistance = activeHuman.GetResistanceInCycle(charHealth, prefab, LimbType.Torso);
+            if (resistance >= 1f)
+            {
+                return;
+            }
+
+            if (entry.CanFastWrite && activeHuman.CanFastWriteInCycle(charHealth))
+            {
+                ApplyAfflictionFastInCycle(
+                    target,
+                    charHealth,
+                    activeHuman,
+                    in entry,
+                    prefab,
+                    realLimb: null,
+                    existing,
+                    normalizedStrength,
+                    resistance,
+                    resolvedAggressor,
+                    allowStacking: false);
+                return;
+            }
+
+            SetGlobalAfflictionFallbackInCycle(target, charHealth, activeHuman, in entry, prefab, existing, normalizedStrength, resistance, resolvedAggressor);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void SetGlobalAfflictionFallbackInCycle(
+            Character target,
+            CharacterHealth charHealth,
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            AfflictionPrefab prefab,
+            Affliction? existing,
+            float normalizedStrength,
+            float resistance,
+            Character resolvedAggressor)
+        {
+            Limb? realLimb = activeHuman.GetCachedLimb(LimbType.Torso, excludeSevered: false);
+            if (realLimb == null)
+            {
+                return;
+            }
+
+            float scaledStrength = normalizedStrength * charHealth.MaxVitality / 100f / (1f - resistance);
+            Affliction affliction = prefab.Instantiate(NormalizeFloat(scaledStrength), resolvedAggressor);
+            bool affectsVitality = entry.AffectsVitality;
+            int prevCount = charHealth.afflictions.Count;
+
+            ApplyAfflictionInternal(target, charHealth, realLimb, prefab, affliction, false, false);
+
+            if (affectsVitality)
+            {
+                activeHuman.MarkVitalityDirty();
+            }
+
+            SyncActiveCycleAfterFallbackWrite(activeHuman, charHealth, in entry, realLimb, existing, prevCount);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void SetLimbAfflictionInCycle(
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            string fallbackId,
+            LimbType limb,
+            float strength,
+            Character? aggressor)
+        {
+            SetAfflictionLimbCore(activeHuman.Human, fallbackId, in entry, limb, strength, aggressor, activeHuman);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void AddLimbAfflictionInCycle(
+            NTHuman activeHuman,
+            in NTPerfCache.StringAfflictionEntry entry,
+            string fallbackId,
+            LimbType limb,
+            float delta,
+            Character? aggressor)
+        {
+            if (delta == 0f)
+            {
+                return;
+            }
+
+            AddAfflictionLimbCore(activeHuman.Human, fallbackId, in entry, limb, delta, aggressor, activeHuman);
+        }
+
         /// <summary>
         /// Sets a limb-specific affliction on a character with a given strength; replacing existing strength.
         /// </summary>
@@ -1858,9 +2071,7 @@ namespace Neurotrauma
             if (activeHuman != null
                 && entry.CanFastWrite
                 && activeHuman.CanFastWriteInCycle(charHealth)
-                && (existing != null
-                    ? !ReferenceEquals(existing, charHealth.stunAffliction)
-                    : (!Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count)))
+                && (existing != null || !Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count))
             {
                 ApplyAfflictionFastInCycle(
                     Target,
@@ -1912,7 +2123,20 @@ namespace Neurotrauma
                 return;
             }
 
+            NTPerfCache.TryGetStringAfflictionEntry(AfflictionID, out NTPerfCache.StringAfflictionEntry entry);
             NTHuman.TryGetActiveCycle(Target, out NTHuman? activeHuman);
+            AddAfflictionLimbCore(Target, AfflictionID, in entry, GivenLimbType, Strength, Aggressor, activeHuman);
+        }
+
+        private static void AddAfflictionLimbCore(
+            Character Target,
+            string AfflictionID,
+            in NTPerfCache.StringAfflictionEntry entry,
+            LimbType GivenLimbType,
+            float Strength,
+            Character? Aggressor,
+            NTHuman? activeHuman)
+        {
             GivenLimbType = ResolveLegAmputationLimb(Target, GivenLimbType, activeHuman);
 
             Limb? RealLimb = activeHuman != null
@@ -1924,8 +2148,6 @@ namespace Neurotrauma
             {
                 Aggressor = Target;
             }
-
-            NTPerfCache.TryGetStringAfflictionEntry(AfflictionID, out NTPerfCache.StringAfflictionEntry entry);
 
             if (Strength < 0)
             {
@@ -2030,9 +2252,7 @@ namespace Neurotrauma
 
                 if (entry.CanFastWrite
                     && activeHuman.CanFastWriteInCycle(charHealth)
-                    && (existing != null
-                        ? !ReferenceEquals(existing, charHealth.stunAffliction)
-                        : (!Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count)))
+                    && (existing != null || !Prefab.LimbSpecific || (uint)RealLimb.HealthIndex < (uint)charHealth.limbHealths.Count))
                 {
                     ApplyAfflictionFastInCycle(
                         Target,
@@ -2389,6 +2609,22 @@ namespace Neurotrauma
                 return true;
             }
 
+            return LimbLockedAfterSymptomCheck(C, Limb);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool LimbLockedInitialFast(NTHuman C, LimbType Limb, NTAfflictions.NTAfflictionPrefab? symptomPrefab, string Key)
+        {
+            if (C.HasSymptomFast(symptomPrefab, Key))
+            {
+                return true;
+            }
+
+            return LimbLockedAfterSymptomCheck(C, Limb);
+        }
+
+        private static bool LimbLockedAfterSymptomCheck(NTHuman C, LimbType Limb)
+        {
             LimbType normLimb = NTPerfCache.NormalizeLimbTypeFast(Limb);
             if (C.IsInUpdateCycle)
             {
@@ -2401,12 +2637,16 @@ namespace Neurotrauma
                     }
                 }
             }
-            else if (LimbIsAmputated(C.Human, Limb))
+            else
             {
-                return true;
+                if (LimbIsAmputated(C.Human, Limb))
+                {
+                    return true;
+                }
+
+                NTPerfCache.WellKnownSlots.EnsureFresh();
             }
 
-            NTPerfCache.WellKnownSlots.EnsureFresh();
             bool isArm = Limb == LimbType.LeftArm || Limb == LimbType.RightArm;
 
             int dislocationSlot = NTPerfCache.WellKnownSlots.Dislocation;

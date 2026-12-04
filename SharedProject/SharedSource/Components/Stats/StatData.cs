@@ -3,6 +3,7 @@ namespace Neurotrauma;
 public partial class NTStats
 {
     static NTStatLoader loader = Initialization.NTStatsLoader;
+    private static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
 
     public static void DefineAllStats()
     {
@@ -81,22 +82,22 @@ public partial class NTStats
 
         l.Add(new NTStatBool("lockleftarm", false, (C, dt) =>
         {
-            return HF.LimbLockedInitial(C, LimbType.LeftArm, "lockleftarm");
+            return HF.LimbLockedInitialFast(C, LimbType.LeftArm, NTPerfCache.WellKnownSymptoms.LockLeftArm, "lockleftarm");
         }));
 
         l.Add(new NTStatBool("lockrightarm", false, (C, dt) =>
         {
-            return HF.LimbLockedInitial(C, LimbType.RightArm, "lockrightarm");
+            return HF.LimbLockedInitialFast(C, LimbType.RightArm, NTPerfCache.WellKnownSymptoms.LockRightArm, "lockrightarm");
         }));
 
         l.Add(new NTStatBool("lockleftleg", false, (C, dt) =>
         {
-            return HF.LimbLockedInitial(C, LimbType.LeftLeg, "lockleftleg");
+            return HF.LimbLockedInitialFast(C, LimbType.LeftLeg, NTPerfCache.WellKnownSymptoms.LockLeftLeg, "lockleftleg");
         }));
 
         l.Add(new NTStatBool("lockrightleg", false, (C, dt) =>
         {
-            return HF.LimbLockedInitial(C, LimbType.RightLeg, "lockrightleg");
+            return HF.LimbLockedInitialFast(C, LimbType.RightLeg, NTPerfCache.WellKnownSymptoms.LockRightLeg, "lockrightleg");
         }));
 
         l.Add(new NTStatBool("forceprone", false, (C, dt) =>
@@ -107,7 +108,7 @@ public partial class NTStats
         l.Add(new NTStatBool("wheelchaired", false, (C, dt) =>
         {
             Item OutWearItem = HF.GetItemInOuterWear(C.Human);
-            bool Res = OutWearItem != null && OutWearItem.Prefab.Identifier.Value == "nt_wheelchair";
+            bool Res = OutWearItem != null && OutWearItem.Prefab.Identifier == NtWheelchairId;
 
             if (Res)
             {

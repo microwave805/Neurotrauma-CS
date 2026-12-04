@@ -1,5 +1,9 @@
 using static Barotrauma.Networking.MessageFragment;
 using static Neurotrauma.NTAfflictions;
+using Slots = Neurotrauma.NTPerfCache.WellKnownSlots;
+using Symptoms = Neurotrauma.NTPerfCache.WellKnownSymptoms;
+using BoolStat = Neurotrauma.NTStats.BuiltinBoolSlot;
+using FloatStat = Neurotrauma.NTStats.BuiltinFloatSlot;
 
 namespace Neurotrauma;
 
@@ -7,6 +11,12 @@ public class NTAfflictionsToAdd
 {
 
     private static List<NTAfflictionPrefab> AfflictionsToAdd = new List<NTAfflictionPrefab>();
+
+    private static readonly Identifier ArmLockId = NTPerfCache.GetIdentifier("armlock");
+    private static readonly Identifier HandcuffsId = NTPerfCache.GetIdentifier("handcuffs");
+    private static readonly Identifier NtWheelchairId = NTPerfCache.GetIdentifier("nt_wheelchair");
+    private static readonly Identifier StasisBagId = NTPerfCache.GetIdentifier("stasisbag");
+    private static readonly Identifier BodyBagId = NTPerfCache.GetIdentifier("bodybag");
 
     public static void AddAfflictions()
     {
@@ -22,9 +32,9 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 200, 0)
             .SetUpdateAction((NTHuman C, string ID, LimbType Limb, float DeltaTime) =>
             {
-                if (C.GetAfflictionStrength("respiratoryarrest") > 0)
+                if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") > 0f)
                 {
-                    C.AddAffliction(ID, 15f * DeltaTime);
+                    C.AddGlobalAfflictionFast(Slots.OxygenLow, ID, 15f * DeltaTime);
                 }
             })
             .Build()
@@ -41,13 +51,13 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 200, 0)
             .SetUpdateAction((NTHuman C, string ID, LimbType Limb, float DeltaTime) =>
             {
-                float strength = C.GetAfflictionStrength(ID);
+                float strength = C.GetGlobalStrengthFast(Slots.Drunk, ID);
 
                 // Effects:
                 // Vomiting
-                if (strength > 100)
+                if (strength > 100f)
                 {
-                    C.SetSymptomTrue("vomiting", 2);
+                    C.SetSymptomTrueFast(Symptoms.Vomiting, "vomiting", 2);
                 }
             })
             .Build());
@@ -74,21 +84,21 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 200, 0)
             .SetUpdateAction((NTHuman C, string ID, LimbType Limb, float DeltaTime) =>
             {
-                float strength = C.GetAfflictionStrength(ID);
+                float strength = C.GetGlobalStrengthFast(Slots.RadiationSickness, ID);
 
                 // Passive Regeneration
-                C.AddAffliction(ID, -0.02f * DeltaTime);
+                C.AddGlobalAfflictionFast(Slots.RadiationSickness, ID, -0.02f * DeltaTime);
 
                 // Effects:   
-                if (strength > 25 && !C.GetBoolStat("stasis"))
+                if (strength > 25f && !C.GetBoolStatFast(BoolStat.Stasis))
                 {
-                    float excess = Math.Max(strength - 25, 0);
+                    float excess = Math.Max(strength - 25f, 0f);
 
                     // Additional Lung Damage
-                    C.AddAffliction("lungdamage", excess / 800f * NTC.GetMultiplier(C, "lungdamagegain") * DeltaTime);
+                    C.AddGlobalAfflictionFast(Slots.LungDamage, "lungdamage", excess / 800f * NTC.GetMultiplier(C, "lungdamagegain") * DeltaTime);
 
                     // Bone Damage
-                    C.AddAffliction("bonedamage", excess / 600f * NTC.GetMultiplier(C, "bonedamagegain") * DeltaTime);
+                    C.AddGlobalAfflictionFast(Slots.BoneDamage, "bonedamage", excess / 600f * NTC.GetMultiplier(C, "bonedamagegain") * DeltaTime);
                 }
 
                 // Heart Damage (in NewOrganDamage)
@@ -96,16 +106,16 @@ public class NTAfflictionsToAdd
                 // Kidney Damage (in NewOrganDamage)
 
                 // Seizures
-                double RadSicknessAbove50 = strength >= 50 ? strength : 0;
+                double RadSicknessAbove50 = strength >= 50f ? strength : 0;
                 if (HF.Chance((float)(RadSicknessAbove50 / 200 * 0.1)))
                 {
-                    C.AddAffliction("seizure", 10);
+                    C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                 }
 
                 // Nausea
-                if (strength > 80)
+                if (strength > 80f)
                 {
-                    C.SetSymptomTrue("nausea_nt", 2);
+                    C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", 2);
                 }
             })
             .Build()); 
@@ -121,33 +131,33 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((NTHuman C, string ID, LimbType Limb, float dT) =>
             {
                 // Removal Conditions
-                if ((!C.GetBoolStat("stasis")) // Not in Stasis
-                        && C.GetAfflictionStrength("lungremoved")<= 0 // No Lungs Removed
-                        && C.GetAfflictionStrength("brainremoved")<= 0 // No Brain Removed
-                        && C.GetAfflictionStrength("opiateoverdose")<= 60 // Below Opiate Overdose Threshold
-                        && C.GetAfflictionStrength("lungdamage")<= 99 // Below Lung Damage Threshold
-                        && C.GetAfflictionStrength("traumaticshock")<= 30 // Below Traumatic Shock Threshold
-                        && C.GetAfflictionStrength("neurotrauma")<= 100 // Below Neurotrauma Threshold
-                        && C.GetAfflictionStrength("hypoxemia")<= 70 // Below Hypoxemia Threshold
+                if (!C.GetBoolStatFast(BoolStat.Stasis) // Not in Stasis
+                        && C.GetGlobalStrengthFast(Slots.LungRemoved, "lungremoved") <= 0f // No Lungs Removed
+                        && C.GetGlobalStrengthFast(Slots.BrainRemoved, "brainremoved") <= 0f // No Brain Removed
+                        && C.GetGlobalStrengthFast(Slots.OpiateOverdose, "opiateoverdose") <= 60f // Below Opiate Overdose Threshold
+                        && C.GetGlobalStrengthFast(Slots.LungDamage, "lungdamage") <= 99f // Below Lung Damage Threshold
+                        && C.GetGlobalStrengthFast(Slots.TraumaticShock, "traumaticshock") <= 30f // Below Traumatic Shock Threshold
+                        && C.GetGlobalStrengthFast(Slots.Neurotrauma, "neurotrauma") <= 100f // Below Neurotrauma Threshold
+                        && C.GetGlobalStrengthFast(Slots.Hypoxemia, "hypoxemia") <= 70f // Below Hypoxemia Threshold
                         )
                 {
                     // Passive Regeneration
-                    C.AddAffliction(ID, (2.5f + HF.BoolToNum(C.GetAfflictionStrength("unconsciousness") < 0.1f, 22.5f)) * -dT);
+                    C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, ID, (2.5f + HF.BoolToNum(C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") < 0.1f, 22.5f)) * -dT);
                 }
 
                 // Effects:
                 // Acidosis
                 // Shares increase with Cardiac Arrest
-                float AcidosisIncrease = HF.BoolToNum(C.GetAfflictionStrength("cardiacarrest")<= 0
-                        && C.GetAfflictionStrength("respiratoryarrest")> 0
-                        && C.GetAfflictionStrength("artificialventilation")<= 0.1f)
-                    * 0.18f * dT;
+                if (C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest") <= 0f
+                        && C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") > 0f
+                        && C.GetGlobalStrengthFast(Slots.ArtificialVentilation, "artificialventilation") <= 0.1f)
+                {
+                    C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", 0.18f * dT);
+                }
 
-                C.AddAffliction("acidosis", AcidosisIncrease);
-
-                C.SetSymptomFalse("hypoventilation");
-                C.SetSymptomFalse("hyperventilation");
-                C.SetSymptomFalse("shortnessofbreath");
+                C.SetSymptomFalseFast(Symptoms.Hypoventilation, "hypoventilation");
+                C.SetSymptomFalseFast(Symptoms.Hyperventilation, "hyperventilation");
+                C.SetSymptomFalseFast(Symptoms.ShortnessOfBreath, "shortnessofbreath");
             })
             .Build());
 
@@ -161,16 +171,18 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.MEDIUM)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) > 0)
+                if (C.GetGlobalStrengthFast(Slots.FracturedRibs, ID) > 0f)
                 {
-                    C.AddAffliction(ID, 4 * dT);
+                    C.AddGlobalAfflictionFast(Slots.FracturedRibs, ID, 4f * dT);
                 }
 
                 // Effects:
                 // Chest Pain
-                if (C.GetAfflictionStrength(ID) > 0 && C.GetAfflictionStrength("unconsciousness") <= 0 && (!C.GetBoolStat("sedated")))
+                if (C.GetGlobalStrengthFast(Slots.FracturedRibs, ID) > 0f
+                    && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                    && !C.GetBoolStatFast(BoolStat.Sedated))
                 {
-                    C.SetSymptomTrue("chestpain", 3);
+                    C.SetSymptomTrueFast(Symptoms.ChestPain, "chestpain", 3);
                 }
             })
             .Build()
@@ -186,9 +198,9 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.MEDIUM)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) > 0)
+                if (C.GetGlobalStrengthFast(Slots.FracturedNeck, ID) > 0f)
                 {
-                    C.AddAffliction(ID, 4 * dT);
+                    C.AddGlobalAfflictionFast(Slots.FracturedNeck, ID, 4f * dT);
                 }
             })
             .Build()
@@ -204,17 +216,18 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.MEDIUM)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) > 0)
+                if (C.GetGlobalStrengthFast(Slots.FracturedSkull, ID) > 0f)
                 {
                     // Passive Increase
-                    C.AddAffliction(ID, 4f * dT);
+                    C.AddGlobalAfflictionFast(Slots.FracturedSkull, ID, 4f * dT);
                 }
 
                 // Effects:
                 // Headache
-                if (C.GetAfflictionStrength(ID) > 0 && C.GetAfflictionStrength("unconsciousness") <= 0)
+                if (C.GetGlobalStrengthFast(Slots.FracturedSkull, ID) > 0f
+                    && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                 {
-                    C.SetSymptomTrue("headache", 3);
+                    C.SetSymptomTrueFast(Symptoms.Headache, "headache", 3);
                 }
 
                 // Neurotrauma Regeneration (in Neurotrauma itself)
@@ -233,26 +246,26 @@ public class NTAfflictionsToAdd
             builder.New("opiateoverdose")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.OpiateOverdose, ID);
 
                 // Effects:
-                if (str > 30)
+                if (str > 30f)
                 {
                     // Hypoventilation
-                    C.SetSymptomTrue("hypoventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hypoventilation, "hypoventilation", 2);
 
-                    if (str > 60)
+                    if (str > 60f)
                     {
                         // Respiratory Arrest
-                        C.AddAffliction("respiratoryarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
 
                         // Unconsciousness
-                        C.SetSymptomTrue("unconsciousness", 2);
+                        C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                         // Seizures
                         if (HF.Chance(str / 500f))
                         {
-                            C.AddAffliction("seizure", 10);
+                            C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                         }
                     }
                 }
@@ -273,34 +286,47 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress while in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float LungDamage = (float) HF.OrganDamageCalc(C, C.GetAfflictionStrength(ID) + NTC.GetMultiplier(C, "lungdamagegain") * C.GetFloatStat("neworgandamage"), dT);
+                float curStr = C.GetGlobalStrengthFast(Slots.LungDamage, ID);
+                float newOrganDamage = C.GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (curStr <= 0f && newOrganDamage == 0f
+                    && C.GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && C.GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !C.HasAnyAfflictionInSnap(Slots.LungDamage))
+                {
+                    return;
+                }
+
+                float LungDamage = HF.OrganDamageCalc(C, curStr + NTC.GetMultiplier(C, "lungdamagegain") * newOrganDamage, dT);
 
                 // Passive Regeneration / Increase
-                C.SetAffliction(ID, LungDamage);
+                C.SetGlobalAfflictionFast(Slots.LungDamage, ID, LungDamage);
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.LungDamage, ID);
 
                 // Effects:
                 // Shortness of Breath
-                if (str > 45)
+                if (str > 45f)
                 {
-                    if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                    if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                     {
-                        C.SetSymptomTrue("shortnessofbreath", 2);
+                        C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                     }
 
                     // Cough
-                    if (str > 50 && C.GetAfflictionStrength("unconsciousness") <= 0 && C.GetAfflictionStrength("lungremoved") <= 0)
+                    if (str > 50f
+                        && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                        && C.GetGlobalStrengthFast(Slots.LungRemoved, "lungremoved") <= 0f)
                     {
-                        C.SetSymptomTrue("cough", 2);
+                        C.SetSymptomTrueFast(Symptoms.Cough, "cough", 2);
                     }
 
                     // Respiratory Arrest
-                    if (str > 99 && HF.Chance(0.8f))
+                    if (str > 99f && HF.Chance(0.8f))
                     {
-                        C.AddAffliction("respiratoryarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
                     }
                 }
             })
@@ -316,19 +342,19 @@ public class NTAfflictionsToAdd
             builder.New("lungremoved")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.LungRemoved, ID);
 
-                if (str <= 0) return;
+                if (str <= 0f) return;
 
                 // State check; strength is 1 if Retracted Skin is present, else 100.
-                C.SetAffliction(ID, 1 + HF.BoolToNum(C.HasAfflictionLimb("retractedskin", LimbType.Torso, 99), 99));
+                C.SetGlobalAfflictionFast(Slots.LungRemoved, ID, 1f + HF.BoolToNum(C.HasLimbAfflictionFast(Slots.RetractedSkin, LimbType.Torso, "retractedskin", 99f), 99f));
 
                 // Effects:
                 // Respiratory Arrest
-                C.AddAffliction("respiratoryarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
 
                 // Unconsciousness
-                C.SetSymptomTrue("unconsciousness", 2);
+                C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
             })
             .Build()
             );
@@ -350,30 +376,30 @@ public class NTAfflictionsToAdd
             builder.New("brainremoved")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.BrainRemoved, ID);
 
-                if (str <= 0) return;
+                if (str <= 0f) return;
                 // State check; strength is 1 if Retracted Skin is present, else 100.
-                C.SetAffliction(ID, 1 + HF.BoolToNum(C.HasAfflictionLimb("retractedskin", LimbType.Head, 99), 99));
+                C.SetGlobalAfflictionFast(Slots.BrainRemoved, ID, 1f + HF.BoolToNum(C.HasLimbAfflictionFast(Slots.RetractedSkin, LimbType.Head, "retractedskin", 99f), 99f));
 
                 // Effects:
                 // Cardiac Arrest
-                C.AddAffliction("cardiacarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
 
                 // Respiratory Arrest
-                C.AddAffliction("respiratoryarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
 
                 // Unconsciousness
-                C.SetSymptomTrue("unconsciousness", 2);
+                C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                 // Neurotrauma
                 float NeurotraumaGain = 2.4f;
-                if (C.GetAfflictionStrength("afmannitol") <= 0.5)
+                if (C.GetGlobalStrengthFast(Slots.AfMannitol, "afmannitol") <= 0.5f)
                 {
                     NeurotraumaGain += 1.6f;
                 }
 
-                C.AddAffliction("neurotrauma", NeurotraumaGain);
+                C.AddGlobalAfflictionFast(Slots.Neurotrauma, "neurotrauma", NeurotraumaGain);
             })
             .Build()
             );
@@ -398,42 +424,44 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Cannot have Cardiac Tamponade without a heart.
-                if (C.GetAfflictionStrength("heartremoved") > 0)
+                if (C.GetGlobalStrengthFast(Slots.HeartRemoved, "heartremoved") > 0f)
                 {
-                    C.SetAffliction(ID, 0);
+                    C.SetGlobalAfflictionFast(Slots.Tamponade, ID, 0f);
                 }
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Tamponade, ID);
 
                 // Passive Regeneration / Increase
                 // Increases if there is no needle until 100%; else decreases until 5%.
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.SetAffliction(ID, Math.Clamp(str + dT * (0.5f - HF.BoolToNum(str > 5) * Math.Clamp(C.GetAfflictionStrength("needlec"), 0, 1)),
-                        0,
-                        100
+                    C.SetGlobalAfflictionFast(Slots.Tamponade, ID, Math.Clamp(str + dT * (0.5f - HF.BoolToNum(str > 5f) * Math.Clamp(C.GetGlobalStrengthFast(Slots.NeedleC, "needlec"), 0f, 1f)),
+                        0f,
+                        100f
                     ));
                 }
 
                 // Effects:
                 // Shortness of Breath
-                if (str > 10)
+                if (str > 10f)
                 {
-                    if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                    if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                     {
-                        C.SetSymptomTrue("shortnessofbreath", 3);
+                        C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 3);
                     }
 
                     // Cough
-                    if (str > 20 && C.GetAfflictionStrength("unconsciousness") <= 0 && C.GetAfflictionStrength("lungremoved") <= 0)
+                    if (str > 20f
+                        && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                        && C.GetGlobalStrengthFast(Slots.LungRemoved, "lungremoved") <= 0f)
                     {
-                        C.SetSymptomTrue("cough", 3);
+                        C.SetSymptomTrueFast(Symptoms.Cough, "cough", 3);
                     }
 
                     // Weakness
-                    if (str > 30)
+                    if (str > 30f)
                     {
-                        C.SetSymptomTrue("weakness", 3);
+                        C.SetSymptomTrueFast(Symptoms.Weakness, "weakness", 3);
                     }
                 }
             })
@@ -452,66 +480,83 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Fibrillation cannot occur without a (beating) heart
-                if (C.GetAfflictionStrength("cardiacarrest") > 0 || C.GetAfflictionStrength("heartremoved") > 0)
+                if (C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest") > 0f
+                    || C.GetGlobalStrengthFast(Slots.HeartRemoved, "heartremoved") > 0f)
                 {
-                    C.SetAffliction("fibrillation", 0);
-                    C.SetAffliction(ID, 0);
+                    if (C.HasAnyAfflictionInSnap(Slots.Fibrillation))
+                    {
+                        C.SetGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", 0f);
+                    }
+                    if (C.HasAnyAfflictionInSnap(Slots.IncreasedHeartrate))
+                    {
+                        C.SetGlobalAfflictionFast(Slots.IncreasedHeartrate, ID, 0f);
+                    }
                     return;
                 }
 
+                float acidosis = C.GetGlobalStrengthFast(Slots.Acidosis, "acidosis");
+                float afAdrenaline = C.GetGlobalStrengthFast(Slots.AfAdrenaline, "afadrenaline");
 
                 // Harmless symptom (does not lead to Fibrillation)
                 bool hasSymHarmless =
-                    C.GetAfflictionStrength("sepsis") > 20
-                    || C.GetFloatStat("bloodamount") < 60
-                    || C.GetAfflictionStrength("acidosis") > 20
-                    || C.GetAfflictionStrength("pneumothorax") > 30
-                    || C.GetAfflictionStrength("afadrenaline") > 1
-                    || C.GetAfflictionStrength("alcoholwithdrawal") > 75;
+                    C.GetGlobalStrengthFast(Slots.Sepsis, "sepsis") > 20f
+                    || C.GetFloatStatFast(FloatStat.BloodAmount) < 60f
+                    || acidosis > 20f
+                    || C.GetGlobalStrengthFast(Slots.Pneumothorax, "pneumothorax") > 30f
+                    || afAdrenaline > 1f
+                    || C.GetGlobalStrengthFast(Slots.AlcoholWithdrawal, "alcoholwithdrawal") > 75f;
 
-                C.SetAffliction(ID, Math.Max(C.GetAfflictionStrength(ID), HF.BoolToNum(hasSymHarmless, 2)));
+                float str = C.GetGlobalStrengthFast(Slots.IncreasedHeartrate, ID);
+                if (hasSymHarmless && str < 2f)
+                {
+                    C.SetGlobalAfflictionFast(Slots.IncreasedHeartrate, ID, 2f);
+                }
 
                 // Fibrillation speed calculation
                 float fibrillationSpeed = -0.1f
-                    + Math.Clamp(C.GetAfflictionStrength("aorticrupture"), 0f, 2f)
-                    + Math.Clamp(C.GetAfflictionStrength("acidosis") / 200f, 0f, 0.5f)
+                    + Math.Clamp(C.GetGlobalStrengthFast(Slots.AorticRupture, "aorticrupture"), 0f, 2f)
+                    + Math.Clamp(acidosis / 200f, 0f, 0.5f)
                     + Math.Clamp(
-                        0.9f - ((C.GetAfflictionStrength("bloodpressure") + Math.Clamp(C.GetAfflictionStrength("afpressuredrug") * 5f, 0f, 20f)) / 90f),
+                        0.9f - ((C.GetGlobalStrengthFast(Slots.BloodPressure, "bloodpressure") + Math.Clamp(C.GetGlobalStrengthFast(Slots.AfPressureDrug, "afpressuredrug") * 5f, 0f, 20f)) / 90f),
                         0f, 1f
                     ) * 2f
-                    + Math.Clamp(C.GetAfflictionStrength("hypoxemia") / 100f, 0f, 1f) * 1.5f
-                    + Math.Clamp((C.GetAfflictionStrength("traumaticshock") - 5f) / 40f, 0f, 3f)
-                    - Math.Clamp(C.GetAfflictionStrength("afadrenaline"), 0f, 0.9f);
+                    + Math.Clamp(C.GetGlobalStrengthFast(Slots.Hypoxemia, "hypoxemia") / 100f, 0f, 1f) * 1.5f
+                    + Math.Clamp((C.GetGlobalStrengthFast(Slots.TraumaticShock, "traumaticshock") - 5f) / 40f, 0f, 3f)
+                    - Math.Clamp(afAdrenaline, 0f, 0.9f);
 
                 // Adrenaline halves Fibrillation speed
-                if (fibrillationSpeed > 0 && C.GetAfflictionStrength("afadrenaline") > 0f)
+                if (fibrillationSpeed > 0f && afAdrenaline > 0f)
                 {
                     fibrillationSpeed /= 2f;
                 }
 
-
                 // Apply Fibrillation multipliers only when progressing
-                if (fibrillationSpeed > 0)
+                if (fibrillationSpeed > 0f)
                 {
                     fibrillationSpeed *= NTC.GetMultiplier(C, "fibrillation") * NTConfig.Hot.FibrillationSpeed;
                 }
 
-
                 // Progress IncreasedHeartrate or Fibrillation
-                if (C.GetAfflictionStrength("fibrillation") <= 0)
+                if (C.GetGlobalStrengthFast(Slots.Fibrillation, "fibrillation") <= 0f)
                 {
-                    C.AddAffliction(ID, fibrillationSpeed * 5 * dT);
-
-                    if (C.GetAfflictionStrength(ID) >= 100)
+                    if (fibrillationSpeed > 0f || hasSymHarmless || str > 0f || C.HasAnyAfflictionInSnap(Slots.IncreasedHeartrate))
                     {
-                        C.SetAffliction("fibrillation", 5);
-                        C.SetAffliction(ID, 0);
+                        C.AddGlobalAfflictionFast(Slots.IncreasedHeartrate, ID, fibrillationSpeed * 5f * dT);
+
+                        if (C.GetGlobalStrengthFast(Slots.IncreasedHeartrate, ID) >= 100f)
+                        {
+                            C.SetGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", 5f);
+                            C.SetGlobalAfflictionFast(Slots.IncreasedHeartrate, ID, 0f);
+                        }
                     }
                 }
                 else
                 {
-                    C.AddAffliction("fibrillation", fibrillationSpeed * dT);
-                    C.SetAffliction(ID, 0);
+                    C.AddGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", fibrillationSpeed * dT);
+                    if (hasSymHarmless || str > 0f || C.HasAnyAfflictionInSnap(Slots.IncreasedHeartrate))
+                    {
+                        C.SetGlobalAfflictionFast(Slots.IncreasedHeartrate, ID, 0f);
+                    }
                 }
             })
             .Build()
@@ -527,18 +572,19 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Fibrillation cannot occur without a (beating) heart
-                if (C.GetAfflictionStrength("cardiacarrest") >= 1 || C.GetAfflictionStrength("heartremoved") >= 1)
+                if (C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest") >= 1f
+                    || C.GetGlobalStrengthFast(Slots.HeartRemoved, "heartremoved") >= 1f)
                 {
-                    C.SetAffliction(ID, 0);
+                    C.SetGlobalAfflictionFast(Slots.Fibrillation, ID, 0f);
                     return;
                 }
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Fibrillation, ID);
 
                 // Cardiac Arrest
-                if (str > 20 && HF.Chance((float)Math.Pow(str / 100f, 4f)))
+                if (str > 20f && HF.Chance((float)Math.Pow(str / 100f, 4f)))
                 {
-                    C.AddAffliction("cardiacarrest", 200);
+                    C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
                 }
 
             })
@@ -559,12 +605,12 @@ public class NTAfflictionsToAdd
                 // Shares increase with Respiratory Arrest
                 float AcidosisIncrease = 0.18f * dT;
 
-                C.AddAffliction("acidosis", AcidosisIncrease);
+                C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", AcidosisIncrease);
 
                 // Coma
-                if (C.GetAfflictionStrength(ID) > 1 && HF.Chance(0.05f))
+                if (C.GetGlobalStrengthFast(Slots.CardiacArrest, ID) > 1f && HF.Chance(0.05f))
                 {
-                    C.AddAffliction("coma", 14);
+                    C.AddGlobalAfflictionFast(Slots.Coma, "coma", 14f);
                 }
 
                 // Hypotension (in BloodPressure constant itself)
@@ -584,50 +630,51 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if ((C.GetBoolStat("stasis"))) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.InfectedCavity, ID);
 
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.AddAffliction("immunity", -dT * (Math.Min(1.4f, Math.Max(1, .8f + str / 100)))); // Lose Immunity
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -dT * (Math.Min(1.4f, Math.Max(1f, .8f + str / 100f)))); // Lose Immunity
 
                     // Effects:
                     // Sepsis
-                    float CavityAbove70 = str >= 70 ? str : 0;
+                    float CavityAbove70 = str >= 70f ? str : 0f;
 
                     if (HF.Chance((float)Math.Pow(CavityAbove70 / 100f, 10)))
                     {
-                        C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
+                        C.AddGlobalAfflictionFast(Slots.Sepsis, "sepsis", dT * NTConfig.Hot.SepsisRate);
                     }
 
                     // Nausea & Fever & Abdominal Pain
-                    if (str > 5)
+                    if (str > 5f)
                     {
-                        C.SetSymptomTrue("nausea", 2);
-                        C.SetSymptomTrue("fever", 2);
+                        C.SetSymptomTrueFast(Symptoms.Nausea, "nausea", 2);
+                        C.SetSymptomTrueFast(Symptoms.Fever, "fever", 2);
 
-                        if (C.GetAfflictionStrength("unconsciousness") <= 0 && (!C.GetBoolStat("sedated")))
+                        bool conscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
+                        if (conscious && !C.GetBoolStatFast(BoolStat.Sedated))
                         {
-                            C.SetSymptomTrue("abdominalpain", 2);
+                            C.SetSymptomTrueFast(Symptoms.AbdominalPain, "abdominalpain", 2);
                         }
 
                         // Abdominal Discomfort
-                        if (str > 40 && C.GetAfflictionStrength("unconsciousness") <= 0)
+                        if (str > 40f && conscious)
                         {
-                            C.SetSymptomTrue("abdominaldiscomfort", 2);
+                            C.SetSymptomTrueFast(Symptoms.AbdominalDiscomfort, "abdominaldiscomfort", 2);
                         }
                     }
 
-                    if (C.GetAfflictionStrength("afantibiotics") < 0.1f || str > 20)
+                    if (C.GetGlobalStrengthFast(Slots.AfAntibiotics, "afantibiotics") < 0.1f || str > 20f)
                     {
-                        if (C.GetAfflictionStrength("combatstimulant") > 0) return;
+                        if (C.GetGlobalStrengthFast(Slots.CombatStimulant, "combatstimulant") > 0f) return;
 
-                        C.AddAffliction(ID, dT * (.65f - .0125f * Math.Max(.44f * C.GetAfflictionStrength("immunity"), 20))); // Gain infections
+                        C.AddGlobalAfflictionFast(Slots.InfectedCavity, ID, dT * (.65f - .0125f * Math.Max(.44f * C.GetGlobalStrengthFast(Slots.Immunity, "immunity"), 20f))); // Gain infections
                     }
                     else
                     {
-                        C.AddAffliction(ID, dT * -0.8f); // Lose infection
+                        C.AddGlobalAfflictionFast(Slots.InfectedCavity, ID, dT * -0.8f); // Lose infection
                     }
                 }
             })
@@ -644,27 +691,27 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Cannot have a heart attack without a heart.
-                if (C.GetAfflictionStrength("heartremoved") > 0)
+                if (C.GetGlobalStrengthFast(Slots.HeartRemoved, "heartremoved") > 0f)
                 {
-                    C.SetAffliction(ID, 0);
+                    C.SetGlobalAfflictionFast(Slots.HeartAttack, ID, 0f);
                     return;
                 }
 
                 // Passive Regeneration
-                C.AddAffliction(ID, -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.HeartAttack, ID, -1f * dT);
 
                 // Effects:
                 // Sweating
-                C.SetSymptomTrue("sweating", 2);
+                C.SetSymptomTrueFast(Symptoms.Sweating, "sweating", 2);
 
                 // Shortness of Breath
-                if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                 {
-                    C.SetSymptomTrue("shortnessofbreath", 2);
+                    C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                 }
 
                 // Heart Damage
-                C.AddAffliction("heartdamage", (Math.Clamp(C.GetAfflictionStrength("heartattack"), 0, 0.5f) * dT));
+                C.AddGlobalAfflictionFast(Slots.HeartDamage, "heartdamage", Math.Clamp(C.GetGlobalStrengthFast(Slots.HeartAttack, "heartattack"), 0f, 0.5f) * dT);
             })
             .Build()
             );
@@ -680,41 +727,51 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress while in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.HeartDamage, ID);
+                float newOrganDamage = C.GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (str <= 0f && newOrganDamage == 0f
+                    && C.GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && C.GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !C.HasAnyAfflictionInSnap(Slots.HeartDamage))
+                {
+                    return;
+                }
 
-                float HeartDamage = (float) HF.OrganDamageCalc(C, str + NTC.GetMultiplier(C, "heartdamagegain") * C.GetFloatStat("neworgandamage"), dT);
+                float HeartDamage = HF.OrganDamageCalc(C, str + NTC.GetMultiplier(C, "heartdamagegain") * newOrganDamage, dT);
 
                 // Passive Regeneration / Increase
-                C.SetAffliction(ID, HeartDamage);
+                C.SetGlobalAfflictionFast(Slots.HeartDamage, ID, HeartDamage);
 
                 // Effects:
                 // Cough
-                if (str > 50)
+                if (str > 50f)
                 {
-                    if (C.GetAfflictionStrength("unconsciousness") <= 0 && C.GetAfflictionStrength("lungremoved") <= 0)
+                    if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                        && C.GetGlobalStrengthFast(Slots.LungRemoved, "lungremoved") <= 0f)
                     {
-                        C.SetSymptomTrue("cough", 2);
+                        C.SetSymptomTrueFast(Symptoms.Cough, "cough", 2);
                     }
 
                     // Leg Swelling & Shortness of Breath
-                    if (str > 80)
+                    if (str > 80f)
                     {
-                        if (HF.GetAfflictionStrength(C.Human, "rl_cyber", 0) < 0.1)
+                        if (C.GetGlobalStrengthFast(Slots.RlCyber, "rl_cyber", 0f) < 0.1f)
                         {
-                            C.SetSymptomTrue("legswelling", 2);
+                            C.SetSymptomTrueFast(Symptoms.LegSwelling, "legswelling", 2);
                         }
 
-                        if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                        if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                         {
-                            C.SetSymptomTrue("shortnessofbreath", 2);
+                            C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                         }
 
                         // Cardiac Arrest
-                        if (str > 99 && HF.Chance(0.3f))
+                        if (str > 99f && HF.Chance(0.3f))
                         {
-                            C.AddAffliction("cardiacarrest", 200);
+                            C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
                         }
                     }
                 }
@@ -731,13 +788,13 @@ public class NTAfflictionsToAdd
             builder.New("heartremoved")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
+                if (C.GetGlobalStrengthFast(Slots.HeartRemoved, ID) <= 0f) return;
                 // State check; strength is 1 if Retracted Skin is present, else 100.
-                C.SetAffliction(ID, 1 + HF.BoolToNum(HF.HasAfflictionLimb(C.Human, "retractedskin", LimbType.Torso, 99), 99));
+                C.SetGlobalAfflictionFast(Slots.HeartRemoved, ID, 1f + HF.BoolToNum(C.HasLimbAfflictionFast(Slots.RetractedSkin, LimbType.Torso, "retractedskin", 99f), 99f));
 
                 // Effects:
                 // Cardiac Arrest
-                C.AddAffliction("cardiacarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
             })
             .Build()
             );
@@ -762,45 +819,58 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress while in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.KidneyDamage, ID);
+                float newOrganDamage = C.GetFloatStatFast(FloatStat.NewOrganDamage);
+                float bp = C.GetGlobalStrengthFast(Slots.BloodPressure, "bloodpressure");
 
-                float KidneyDamage = (float) HF.KidneyDamageCalc(C, str
-                    + NTC.GetMultiplier(C, "kidneydamagegain") * (C.GetFloatStat("neworgandamage")
-                    + Math.Clamp((C.GetAfflictionStrength("bloodpressure") - 120) / 160, 0, 0.5f) * dT * 0.5f), dT);
+                if (str <= 0f && newOrganDamage == 0f && bp <= 120f
+                    && C.GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && C.GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !C.HasAnyAfflictionInSnap(Slots.KidneyDamage))
+                {
+                    return;
+                }
+
+                float KidneyDamage = HF.KidneyDamageCalc(C, str
+                    + NTC.GetMultiplier(C, "kidneydamagegain") * (newOrganDamage
+                    + Math.Clamp((bp - 120f) / 160f, 0f, 0.5f) * dT * 0.5f), dT);
 
                 // Passive Regeneration / Increase
-                C.SetAffliction(ID, KidneyDamage);
+                C.SetGlobalAfflictionFast(Slots.KidneyDamage, ID, KidneyDamage);
 
                 // Effects:
                 // Acidosis
-                float AcidosisIncrease = Math.Max(0, str - 80) / 20.0f * 0.1f * dT;
-
-                C.AddAffliction("acidosis", AcidosisIncrease);
+                if (str > 80f)
+                {
+                    float AcidosisIncrease = (str - 80f) / 20.0f * 0.1f * dT;
+                    C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", AcidosisIncrease);
+                }
 
                 // Hypertension (in BloodPressure constant)
 
                 // Nausea & Leg Swelling
-                if (str > 60)
+                if (str > 60f)
                 {
-                    C.SetSymptomTrue("nausea_nt", 2);
+                    C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", 2);
 
-                    if (HF.GetAfflictionStrength(C.Human, "rl_cyber", 0) < 0.1)
+                    if (C.GetGlobalStrengthFast(Slots.RlCyber, "rl_cyber", 0f) < 0.1f)
                     {
-                        C.SetSymptomTrue("legswelling", 2);
+                        C.SetSymptomTrueFast(Symptoms.LegSwelling, "legswelling", 2);
                     }
 
                     // Vomiting
-                    if (!C.HasSymptom("vomiting") && HF.Chance((float)(str - 60) / 40f * 0.07f))
+                    if (!C.HasSymptomFast(Symptoms.Vomiting, "vomiting") && HF.Chance((str - 60f) / 40f * 0.07f))
                     {
-                        C.SetSymptomTrue("vomiting", Rand.Range(3, 11));
+                        C.SetSymptomTrueFast(Symptoms.Vomiting, "vomiting", Rand.Range(3, 11));
                     }
 
                     // Bone Damage
-                    if (str > 70)
+                    if (str > 70f)
                     {
-                        C.AddAffliction("bonedamage", ((str - 70) / 30 * 0.15f * dT));
+                        C.AddGlobalAfflictionFast(Slots.BoneDamage, "bonedamage", (str - 70f) / 30f * 0.15f * dT);
                     }
                 }
             })
@@ -834,49 +904,58 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.LiverDamage, ID);
+                float newOrganDamage = C.GetFloatStatFast(FloatStat.NewOrganDamage);
+                if (str <= 0f && newOrganDamage == 0f
+                    && C.GetFloatStatFast(FloatStat.HealingRate) >= 0f
+                    && C.GetFloatStatFast(FloatStat.SpecificOrganDamageHealMultiplier) >= 0f
+                    && dT >= 0f
+                    && !C.HasAnyAfflictionInSnap(Slots.LiverDamage))
+                {
+                    return;
+                }
 
-                float LiverDamage = (float) HF.OrganDamageCalc(C, str + NTC.GetMultiplier(C, "liverdamagegain") * C.GetFloatStat("neworgandamage"), dT);
+                float LiverDamage = HF.OrganDamageCalc(C, str + NTC.GetMultiplier(C, "liverdamagegain") * newOrganDamage, dT);
 
                 // Passive Regeneration / Increase
-                C.SetAffliction(ID, LiverDamage);
+                C.SetGlobalAfflictionFast(Slots.LiverDamage, ID, LiverDamage);
 
                 // Effects:
                 // Hypertension (in BloodPressure constant itself)
 
                 // Leg Swelling
-                if (str > 40)
+                if (str > 40f)
                 {
-                    if (HF.GetAfflictionStrength(C.Human, "rl_cyber", 0) < 0.1)
+                    if (C.GetGlobalStrengthFast(Slots.RlCyber, "rl_cyber", 0f) < 0.1f)
                     {
-                        C.SetSymptomTrue("legswelling", 2);
+                        C.SetSymptomTrueFast(Symptoms.LegSwelling, "legswelling", 2);
                     }
 
-                    if (str > 50)
+                    if (str > 50f)
                     {
                         // Bloating
-                        C.SetSymptomTrue("bloating", 2);
+                        C.SetSymptomTrueFast(Symptoms.Bloating, "bloating", 2);
 
-                        if (str > 65)
+                        if (str > 65f)
                         {
                             // Abdominal Discomfort
-                            if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                            if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                             {
-                                C.SetSymptomTrue("abdominaldiscomfort", 2);
+                                C.SetSymptomTrueFast(Symptoms.AbdominalDiscomfort, "abdominaldiscomfort", 2);
                             }
 
-                            if (str > 80)
+                            if (str > 80f)
                             {
                                 // Jaundice
-                                C.SetSymptomTrue("jaundice", 2);
+                                C.SetSymptomTrueFast(Symptoms.Jaundice, "jaundice", 2);
 
-                                if (str >= 99 && HF.Chance(0.05f))
+                                if (str >= 99f && HF.Chance(0.05f))
                                 {
                                     // Internal Bleeding & Vomiting Blood
-                                    C.SetSymptomTrue("vomitingblood", Random.Shared.Next(3, 10));
-                                    C.AddAffliction("internalbleeding", 2);
+                                    C.SetSymptomTrueFast(Symptoms.VomitingBlood, "vomitingblood", Random.Shared.Next(3, 10));
+                                    C.AddGlobalAfflictionFast(Slots.InternalBleeding, "internalbleeding", 2f);
                                 }
                             }
                         }
@@ -920,15 +999,15 @@ public class NTAfflictionsToAdd
             builder.New("pneumothorax")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Pneumothorax, ID);
 
                 // Passive Regeneration / Increase
                 // Increases if there is no needle until 100%; else decreases until 5%.
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.SetAffliction(ID, Math.Clamp(str + dT * (0.5f - HF.BoolToNum(str > 15) * Math.Clamp(C.GetAfflictionStrength("needlec"), 0, 1)),
-                        0,
-                        100
+                    C.SetGlobalAfflictionFast(Slots.Pneumothorax, ID, Math.Clamp(str + dT * (0.5f - HF.BoolToNum(str > 15f) * Math.Clamp(C.GetGlobalStrengthFast(Slots.NeedleC, "needlec"), 0f, 1f)),
+                        0f,
+                        100f
                     ));
                 }
 
@@ -936,14 +1015,14 @@ public class NTAfflictionsToAdd
                 // Increased Heartrate (in IncreasedHeartrate constant)
 
                 // Hyperventilation
-                if (str > 15)
+                if (str > 15f)
                 {
-                    C.SetSymptomTrue("hyperventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hyperventilation, "hyperventilation", 2);
 
                     // Shortness of Breath
-                    if (str > 40 && C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                    if (str > 40f && C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                     {
-                        C.SetSymptomTrue("shortnessofbreath", 2);
+                        C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                     }
                 }
             })
@@ -962,7 +1041,7 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.LOW)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.SetAffliction(ID, 0.1f);
+                C.SetGlobalAfflictionFast(Slots.Luabotomy, ID, 0.1f);
             })
             .Build()
             );
@@ -976,8 +1055,8 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.SetAffliction(ID, 0);
-                C.SetAffliction("luabotomy", 0);
+                C.SetGlobalAfflictionFast(Slots.LuabotomyPurger, ID, 0f);
+                C.SetGlobalAfflictionFast(Slots.Luabotomy, "luabotomy", 0f);
             })
             .Build()
             );
@@ -991,7 +1070,7 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.StopCreatureAbuse, ID, -0.5f * dT);
             })
             .Build()
             );
@@ -1007,7 +1086,7 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.LOW)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.AddAffliction(ID, -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.TShockTimeout, ID, -1f * dT);
             })
             .Build()
             );
@@ -1023,11 +1102,14 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                bool NeedsGiveIn = C.HasSymptom("unconsciousness")
-                    || C.GetAfflictionStrength("unconsciousness") > 0
-                    || C.GetAfflictionStrength("spinalcordinjury") > 0;
+                bool NeedsGiveIn = C.HasSymptomFast(Symptoms.Unconsciousness, "unconsciousness")
+                    || C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") > 0f
+                    || C.GetGlobalStrengthFast(Slots.SpinalCordInjury, "spinalcordinjury") > 0f;
 
-                C.SetAffliction(ID, HF.BoolToNum(NeedsGiveIn, 2));
+                if (NeedsGiveIn || C.HasAnyAfflictionInSnap(Slots.GiveIn))
+                {
+                    C.SetGlobalAfflictionFast(Slots.GiveIn, ID, NeedsGiveIn ? 2f : 0f);
+                }
             })
             .Build()
         );
@@ -1046,24 +1128,24 @@ public class NTAfflictionsToAdd
                 float multiplier = 1f;
 
                 // Passive Decrease
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.CprBuff, ID, -0.5f * dT);
 
                 // Effects:
                 // Reduce Cardiac Arrest
-                C.AddAffliction("cardiacarrest", -2f * dT * multiplier);
+                C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", -2f * dT * multiplier);
 
                 // Reduce Fibrillation
-                C.AddAffliction("fibrillation", -1f * dT * multiplier);
+                C.AddGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", -1f * dT * multiplier);
 
                 // Increase Blood Pressure
-                C.AddAffliction("bloodpressure", 5f * dT * multiplier);
+                C.AddGlobalAfflictionFast(Slots.BloodPressure, "bloodpressure", 5f * dT * multiplier);
 
                 // If Cardiac Arrest is above 0 and below or equal to 5, clear it and apply Fibrillation
-                float CardiacArrest = C.GetAfflictionStrength("cardiacarrest");
-                if (CardiacArrest > 0 && CardiacArrest <= 5f)
+                float CardiacArrest = C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest");
+                if (CardiacArrest > 0f && CardiacArrest <= 5f)
                 {
-                    C.SetAffliction("cardiacarrest", 0);
-                    C.AddAffliction("fibrillation", 20);
+                    C.SetGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 0f);
+                    C.AddGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", 20f);
                 }
             })
             .Build()
@@ -1080,29 +1162,27 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive Decrease
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.CprBuffAuto, ID, -0.5f * dT);
 
                 // Effects:
                 // Reduce Cardiac Arrest
-                C.AddAffliction("cardiacarrest", -15f * dT);
-                //C.SetAffliction("cardiacarrest", Math.Max(0, C.GetAfflictionStrength("cardiacarrest") - 1.5f * dT));
+                C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", -15f * dT);
 
                 // Reduce Fibrillation
-                
-                C.AddAffliction("fibrillation", -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", -1f * dT);
 
                 // Increase Blood Pressure
-                C.AddAffliction("bloodpressure", 5f * dT);
+                C.AddGlobalAfflictionFast(Slots.BloodPressure, "bloodpressure", 5f * dT);
 
                 // Reduce Oxygen Low
-                C.AddAffliction("oxygenlow",  -3f * dT);
+                C.AddGlobalAfflictionFast(Slots.OxygenLow, "oxygenlow", -3f * dT);
 
                 // If Cardiac Arrest is above 0 and below or equal to 0.5, clear it and apply Fibrillation
-                float CardiacArrest = C.GetAfflictionStrength("cardiacarrest");
-                if (CardiacArrest > 0 && CardiacArrest <= 0.5f)
+                float CardiacArrest = C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest");
+                if (CardiacArrest > 0f && CardiacArrest <= 0.5f)
                 {
-                    C.SetAffliction("cardiacarrest", 0);
-                    C.AddAffliction("fibrillation", 20);
+                    C.SetGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 0f);
+                    C.AddGlobalAfflictionFast(Slots.Fibrillation, "fibrillation", 20f);
                 }
             })
             .Build()
@@ -1118,7 +1198,7 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.CprFractureBuff, ID, -0.5f * dT);
             })
             .Build()
             );
@@ -1133,7 +1213,9 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.SetAffliction(ID, HF.BoolToNum(HF.GetOuterWearIdentifier(C.Human) == "stasisbag", 2));
+                Item? outer = HF.GetItemInOuterWear(C.Human);
+                bool hasStasisBag = outer != null && outer.Prefab.Identifier == StasisBagId;
+                C.SetGlobalAfflictionFast(Slots.StasisBagOverlay, ID, hasStasisBag ? 2f : 0f);
             })
             .Build()
             );
@@ -1148,7 +1230,9 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.SetAffliction(ID, HF.BoolToNum(HF.GetOuterWearIdentifier(C.Human) == "bodybag", 2));
+                Item? outer = HF.GetItemInOuterWear(C.Human);
+                bool hasBodyBag = outer != null && outer.Prefab.Identifier == BodyBagId;
+                C.SetGlobalAfflictionFast(Slots.BodyBagOverlay, ID, hasBodyBag ? 2f : 0f);
             })
             .Build()
             );
@@ -1164,27 +1248,29 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive Decrease
-                C.AddAffliction(ID, -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.Stasis, ID, -1f * dT);
 
                 // Effects:
                 // Unconsciousness
-                C.SetSymptomTrue("unconsciousness", 2);
+                C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                 // Cardiac Arrest
-                C.AddAffliction("cardiacarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
 
                 // Respiratory Arrest
-                C.AddAffliction("respiratoryarrest", 200);
+                C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
 
                 // Reduce Husk Infection if below 100
-                if (HF.HasAffliction(C.Human, "huskinfection") && C.GetAfflictionStrength("huskinfection") < 100)
+                if (C.HasGlobalAfflictionFast(Slots.HuskInfection, "huskinfection")
+                    && C.GetGlobalStrengthFast(Slots.HuskInfection, "huskinfection") < 100f)
                 {
-                    C.AddAffliction("huskinfection", -0.075f * dT);
+                    C.AddGlobalAfflictionFast(Slots.HuskInfection, "huskinfection", -0.075f * dT);
 
                     // Additional reduction if no Husk Infection Resistance
-                    if (!HF.HasAffliction(C.Human, "huskinfectionresistance") || C.GetAfflictionStrength("huskinfectionresistance") <= 0)
+                    if (!C.HasGlobalAfflictionFast(Slots.HuskInfectionResistance, "huskinfectionresistance")
+                        || C.GetGlobalStrengthFast(Slots.HuskInfectionResistance, "huskinfectionresistance") <= 0f)
                     {
-                        C.AddAffliction("huskinfection", -0.075f * dT);
+                        C.AddGlobalAfflictionFast(Slots.HuskInfection, "huskinfection", -0.075f * dT);
                     }
                 }
             })
@@ -1200,29 +1286,32 @@ public class NTAfflictionsToAdd
             .IsConst(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
+                Inventory inv = C.Human.Inventory;
+
                 // Arm lock items
-                Item? LeftLockItem = HF.GetItemInLeftHand(C.Human);
-                if (LeftLockItem?.Prefab.Identifier.Value != "armlock")
-                {
-                    LeftLockItem = null;
-                }
+                Item? LeftHandItem = inv.GetItemAt(5);
+                Item? LeftLockItem = LeftHandItem != null && LeftHandItem.Prefab.Identifier == ArmLockId ? LeftHandItem : null;
 
-                Item? RightLockItem = HF.GetItemInRightHand(C.Human);
-                if (RightLockItem?.Prefab.Identifier.Value != "armlock")
-                {
-                    RightLockItem = null;
-                }
+                Item? RightHandItem = inv.GetItemAt(6);
+                Item? RightLockItem = RightHandItem != null && RightHandItem.Prefab.Identifier == ArmLockId ? RightHandItem : null;
 
-                // Handcuffs Check
-                Item Handcuffs = C.Human.Inventory.FindItemByIdentifier("handcuffs".ToIdentifier(), false);
-                bool Handcuffed = Handcuffs != null && C.Human.Inventory.FindIndex(Handcuffs) <= 6;
+                // Handcuffs Check (only indices 0..6 count as equipped/held)
+                Item? Handcuffs = null;
+                int maxSlot = Math.Min(6, inv.Capacity - 1);
+                for (int i = 0; i <= maxSlot; i++)
+                {
+                    Item? item = inv.GetItemAt(i);
+                    if (item != null && item.Prefab.Identifier == HandcuffsId)
+                    {
+                        Handcuffs = item;
+                        break;
+                    }
+                }
+                bool Handcuffed = Handcuffs != null;
 
                 if (Handcuffed)
                 {
                     // Drop non-handcuff items
-                    Item LeftHandItem = HF.GetItemInLeftHand(C.Human);
-                    Item RightHandItem = HF.GetItemInRightHand(C.Human);
-
                     if (LeftHandItem != null && LeftHandItem != Handcuffs && LeftLockItem == null)
                     {
                         LeftHandItem.Drop(C.Human);
@@ -1236,28 +1325,34 @@ public class NTAfflictionsToAdd
 
                 bool LeftArmLocked = LeftLockItem != null && !Handcuffed;
                 bool RightArmLocked = RightLockItem != null && !Handcuffed;
+                bool lockLeftArm = C.GetBoolStatFast(BoolStat.LockLeftArm);
+                bool lockRightArm = C.GetBoolStatFast(BoolStat.LockRightArm);
 
-                if (LeftArmLocked && !C.GetBoolStat("lockleftarm"))
+                if (LeftArmLocked && !lockLeftArm)
                 {
                     HF.RemoveItem(LeftLockItem);
                 }
 
-                if (RightArmLocked && !C.GetBoolStat("lockrightarm"))
+                if (RightArmLocked && !lockRightArm)
                 {
                     HF.RemoveItem(RightLockItem);
                 }
 
-                if (!LeftArmLocked && C.GetBoolStat("lockleftarm"))
+                if (!LeftArmLocked && lockLeftArm)
                 {
                     HF.ForceArmLock(C.Human, "LeftArm");
                 }
 
-                if (!RightArmLocked && C.GetBoolStat("lockrightarm"))
+                if (!RightArmLocked && lockRightArm)
                 {
                     HF.ForceArmLock(C.Human, "RightArm");
                 }
 
-                C.SetAffliction(ID, HF.BoolToNum((C.GetBoolStat("lockleftarm") && C.GetBoolStat("lockrightarm")) || Handcuffed, 100));
+                bool locked = (lockLeftArm && lockRightArm) || Handcuffed;
+                if (locked || C.HasAnyAfflictionInSnap(Slots.LockedHands))
+                {
+                    C.SetGlobalAfflictionFast(Slots.LockedHands, ID, locked ? 100f : 0f);
+                }
             })
             .Build()
             );
@@ -1274,13 +1369,13 @@ public class NTAfflictionsToAdd
             {
                 // Passive Decrease
                 // Decreases itself by 0.3/s or 0.6/2s; originally done in XML
-                C.AddAffliction(ID, -0.3f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfOpioid, ID, -0.3f * dT);
 
                 // Effects:
                 // Hypoventilation
-                if (C.GetAfflictionStrength(ID) > 1)
+                if (C.GetGlobalStrengthFast(Slots.AfOpioid, ID) > 1f)
                 {
-                    C.SetSymptomTrue("hypoventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hypoventilation, "hypoventilation", 2);
                 }
             })
             .Build()
@@ -1297,13 +1392,13 @@ public class NTAfflictionsToAdd
             {
                 // Passive Decrease
                 // Decreases itself by 0.3/s or 0.6/2s; originally done in XML
-                C.AddAffliction(ID, -0.3f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfAnaesthetic, ID, -0.3f * dT);
 
                 // Effects:
                 // Hypoventilation
-                if (C.GetAfflictionStrength(ID) > 1)
+                if (C.GetGlobalStrengthFast(Slots.AfAnaesthetic, ID) > 1f)
                 {
-                    C.SetSymptomTrue("hypoventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hypoventilation, "hypoventilation", 2);
                 }
             })
             .Build()
@@ -1319,7 +1414,7 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive Decrease
-                C.AddAffliction(ID, -30 * dT);
+                C.AddGlobalAfflictionFast(Slots.SafeSurgery, ID, -30f * dT);
             })
             .Build()
             );
@@ -1334,12 +1429,12 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C,ID,Limb, dT) =>
             {
                 // Passive Decrease
-                C.AddAffliction(ID, -20 * dT);
+                C.AddGlobalAfflictionFast(Slots.ArtificialVentilation, ID, -20f * dT);
 
                 // Reduce Oxygen Low if lungs are present
-                if (C.GetAfflictionStrength("lungremoved") <= 0)
+                if (C.GetGlobalStrengthFast(Slots.LungRemoved, "lungremoved") <= 0f)
                 {
-                    C.AddAffliction("oxygenlow", -100 * dT);
+                    C.AddGlobalAfflictionFast(Slots.OxygenLow, "oxygenlow", -100f * dT);
                 }
             })
             .Build()
@@ -1350,25 +1445,25 @@ public class NTAfflictionsToAdd
             builder.New("chemwithdrawal")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.ChemWithdrawal, ID);
 
                 // Craving
-                if (str > 20)
+                if (str > 20f)
                 {
-                    if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                    if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                     {
-                        C.SetSymptomTrue("craving", 2);
+                        C.SetSymptomTrueFast(Symptoms.Craving, "craving", 2);
                     }
 
                     // Sweating
-                    if (str > 30)
+                    if (str > 30f)
                     {
                         C.SetSymptomTrue("sweating_nt", 2);
 
                         // Nausea
-                        if (str > 40)
+                        if (str > 40f)
                         {
-                            C.SetSymptomTrue("nausea", 2);
+                            C.SetSymptomTrueFast(Symptoms.Nausea, "nausea", 2);
                         }
                     }
                 }
@@ -1381,25 +1476,25 @@ public class NTAfflictionsToAdd
             builder.New("opiatewithdrawal")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.OpiateWithdrawal, ID);
 
                 // Craving
-                if (str > 20)
+                if (str > 20f)
                 {
-                    if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                    if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                     {
-                        C.SetSymptomTrue("craving", 2);
+                        C.SetSymptomTrueFast(Symptoms.Craving, "craving", 2);
                     }
 
                     // Sweating
-                    if (str > 30)
+                    if (str > 30f)
                     {
-                        C.SetSymptomTrue("sweating", 2);
+                        C.SetSymptomTrueFast(Symptoms.Sweating, "sweating", 2);
 
                         // Nausea
-                        if (str > 40)
+                        if (str > 40f)
                         {
-                            C.SetSymptomTrue("nausea_nt", 2);
+                            C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", 2);
                         }
                     }
                 }
@@ -1430,54 +1525,55 @@ public class NTAfflictionsToAdd
                 // Hypertension (in BloodPressure constant)
                 // Increased Heartrate (in IncreasedHeartrate constant)
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.AlcoholWithdrawal, ID);
 
                 // Craving
-                if (str > 20)
+                if (str > 20f)
                 {
-                    if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                    bool conscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
+                    if (conscious)
                     {
-                        C.SetSymptomTrue("craving", 2);
+                        C.SetSymptomTrueFast(Symptoms.Craving, "craving", 2);
                     }
 
                     // Sweating
-                    if (str > 30)
+                    if (str > 30f)
                     {
-                        C.SetSymptomTrue("sweating", 2);
+                        C.SetSymptomTrueFast(Symptoms.Sweating, "sweating", 2);
 
                         // Nausea
-                        if (str > 40)
+                        if (str > 40f)
                         {
-                            C.SetSymptomTrue("nausea_nt", 2);
+                            C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", 2);
 
-                            if (str > 50)
+                            if (str > 50f)
                             {
                                 // Headache
-                                if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                                if (conscious)
                                 {
-                                    C.SetSymptomTrue("headache", 2);
+                                    C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                                 }
 
                                 // Seizure
-                                if (HF.Chance((float)str / 1000f))
+                                if (HF.Chance(str / 1000f))
                                 {
-                                    C.AddAffliction("seizure", 10);
+                                    C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                                 }
 
                                 // Vomiting
-                                if (str > 60)
+                                if (str > 60f)
                                 {
-                                    C.SetSymptomTrue("vomiting", 2);
+                                    C.SetSymptomTrueFast(Symptoms.Vomiting, "vomiting", 2);
 
                                     // Confusion
-                                    if (str > 80 && C.GetAfflictionStrength("unconsciousness") <= 0)
+                                    if (str > 80f && conscious)
                                     {
-                                        C.SetSymptomTrue("confusion", 2);
+                                        C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", 2);
 
                                         // Fever
-                                        if (str > 90)
+                                        if (str > 90f)
                                         {
-                                            C.SetSymptomTrue("fever", 2);
+                                            C.SetSymptomTrueFast(Symptoms.Fever, "fever", 2);
                                         }
                                     }
                                 }
@@ -1550,29 +1646,29 @@ public class NTAfflictionsToAdd
 
                if (case_ < 1 / casecount)
                {
-                   C.SetSymptomTrue("vomitingblood", (int)(5 + Random.Shared.NextDouble() * 10));
+                   C.SetSymptomTrueFast(Symptoms.VomitingBlood, "vomitingblood", (int)(5 + Random.Shared.NextDouble() * 10));
                }
                else if (case_ < 2 / casecount)
                {
-                   if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                   if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                    {
-                       C.SetSymptomTrue("blurredvision", (int)(5 + Random.Shared.NextDouble() * 10));
+                       C.SetSymptomTrueFast(Symptoms.BlurredVision, "blurredvision", (int)(5 + Random.Shared.NextDouble() * 10));
                    }
                }
                else if (case_ < 3 / casecount)
                {
-                   if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                   if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                    {
-                       C.SetSymptomTrue("confusion", (int)(5 + Random.Shared.NextDouble() * 10));
+                       C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", (int)(5 + Random.Shared.NextDouble() * 10));
                    }
                }
                else if (case_ < 4 / casecount)
                {
-                   C.SetSymptomTrue("fever", (int)(5 + Random.Shared.NextDouble() * 10));
+                   C.SetSymptomTrueFast(Symptoms.Fever, "fever", (int)(5 + Random.Shared.NextDouble() * 10));
                }
                else if (case_ < 5 / casecount)
                {
-                   C.AddAffliction("seizure", 10);
+                   C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                }
                else if (case_ < 6 / casecount)
                {
@@ -1580,7 +1676,7 @@ public class NTAfflictionsToAdd
                }
                else
                {
-                   C.AddAffliction("psychosis", 10);
+                   C.AddGlobalAfflictionFast(Slots.Psychosis, "psychosis", 10f);
                }
            })
            .Build()
@@ -1598,25 +1694,25 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
                 // Passive Regeneration
-                C.AddAffliction(ID, (1.0f / 20f) * C.GetFloatStat("clottingrate") * -dT);
+                C.AddGlobalAfflictionFast(Slots.Stroke, ID, (1.0f / 20f) * C.GetFloatStatFast(FloatStat.ClottingRate) * -dT);
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Stroke, ID);
 
                 // Effects:
                 // Headache
-                if (str > 1 && C.GetAfflictionStrength("unconsciousness") <= 0)
+                if (str > 1f && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                 {
-                    C.SetSymptomTrue("headache", 2);
+                    C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                 }
 
                 // Coma & Seizure
-                if (str > 1 && HF.Chance(0.05f))
+                if (str > 1f && HF.Chance(0.05f))
                 {
-                    C.AddAffliction("coma", 14);
-                    C.AddAffliction("seizure", 10);
+                    C.AddGlobalAfflictionFast(Slots.Coma, "coma", 14f);
+                    C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                 }
             })
             .Build()
@@ -1634,44 +1730,49 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float FractureModifier = C.HasAfflictionLimb("fracturedskull", LimbType.Head, 1) ? 0f : 1f;
+                float FractureModifier = C.HasAnyAfflictionInSnap(Slots.FracturedSkull)
+                    && C.HasLimbAfflictionFast(Slots.FracturedSkull, LimbType.Head, "fracturedskull", 1f)
+                    ? 0f : 1f;
 
                 float PassiveRegeneration = (
-                    -0.1f * C.GetFloatStat("healingrate") * FractureModifier
-                    + C.GetAfflictionStrength("hypoxemia") / 100f
-                    + Math.Clamp(C.GetAfflictionStrength("stroke"), 0f, 20f) * 0.1f
-                    + C.GetAfflictionStrength("sepsis") / 100f * 0.4f
-                    + C.GetAfflictionStrength("liverdamage") / 800f
-                    + C.GetAfflictionStrength("kidneydamage") / 1000f
-                    + C.GetAfflictionStrength("traumaticshock") / 100f
+                    -0.1f * C.GetFloatStatFast(FloatStat.HealingRate) * FractureModifier
+                    + C.GetGlobalStrengthFast(Slots.Hypoxemia, "hypoxemia") / 100f
+                    + Math.Clamp(C.GetGlobalStrengthFast(Slots.Stroke, "stroke"), 0f, 20f) * 0.1f
+                    + C.GetGlobalStrengthFast(Slots.Sepsis, "sepsis") / 100f * 0.4f
+                    + C.GetGlobalStrengthFast(Slots.LiverDamage, "liverdamage") / 800f
+                    + C.GetGlobalStrengthFast(Slots.KidneyDamage, "kidneydamage") / 1000f
+                    + C.GetGlobalStrengthFast(Slots.TraumaticShock, "traumaticshock") / 100f
                 ) * dT;
 
-                if (PassiveRegeneration > 0)
+                if (PassiveRegeneration > 0f)
                 {
                     PassiveRegeneration *= NTC.GetMultiplier(C, "neurotraumagain")
                         * NTConfig.Hot.NeurotraumaGain
-                        * (1 - Math.Clamp(C.GetAfflictionStrength("afmannitol"), 0f, 0.5f));
+                        * (1f - Math.Clamp(C.GetGlobalStrengthFast(Slots.AfMannitol, "afmannitol"), 0f, 0.5f));
                 }
                 else if (PassiveRegeneration < -0.04f * dT)
                 {
                     PassiveRegeneration *= 2.5f;
                 }
 
-                float Strength = Math.Clamp(C.GetAfflictionStrength(ID) + PassiveRegeneration, 0f, 200f);
+                float Strength = Math.Clamp(C.GetGlobalStrengthFast(Slots.Neurotrauma, ID) + PassiveRegeneration, 0f, 200f);
 
-                C.SetAffliction(ID, Strength);
+                if (Strength > 0f || C.HasAnyAfflictionInSnap(Slots.Neurotrauma))
+                {
+                    C.SetGlobalAfflictionFast(Slots.Neurotrauma, ID, Strength);
+                }
 
                 // Effects:
                 // Unconsciousness & Respiratory Arrest
-                if (Strength > 100)
+                if (Strength > 100f)
                 {
-                    C.SetSymptomTrue("unconsciousness", 2);
+                    C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                     if (HF.Chance(0.05f))
                     {
-                        C.AddAffliction("respiratoryarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
                     }
                 }
             })
@@ -1688,19 +1789,20 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive Regeneration:
-                C.AddAffliction(ID, -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.Seizure, ID, -1f * dT);
 
                 // Effects:
                 // Spasms
-                if (C.GetAfflictionStrength(ID) > 0.1f)
+                if (C.GetGlobalStrengthFast(Slots.Seizure, ID) > 0.1f)
                 {
-                    C.SetSymptomTrue("unconsciousness", 2);
+                    C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
-                    foreach (LimbType l in HF.LimbsToCheck)
+                    List<LimbType> limbs = HF.LimbsToCheck;
+                    for (int i = 0; i < limbs.Count; i++)
                     {
                         if (HF.Chance(0.5f))
                         {
-                            C.AddAfflictionLimb("spasm", l, 10);
+                            C.AddLimbAfflictionFast(Slots.Spasm, "spasm", limbs[i], 10f);
                         }
                     }
                 }
@@ -1718,35 +1820,35 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
                 // Passive Regeneration
-                if (C.GetAfflictionStrength("acidosis") < 20
-                    && C.GetAfflictionStrength("alkalosis") < 20
-                    && C.GetAfflictionStrength("heartdamage") < 30
-                    && C.GetAfflictionStrength("lungdamage") < 40
-                    && C.GetFloatStat("availableoxygen") > 60)
+                if (C.GetGlobalStrengthFast(Slots.Acidosis, "acidosis") < 20f
+                    && C.GetGlobalStrengthFast(Slots.Alkalosis, "alkalosis") < 20f
+                    && C.GetGlobalStrengthFast(Slots.HeartDamage, "heartdamage") < 30f
+                    && C.GetGlobalStrengthFast(Slots.LungDamage, "lungdamage") < 40f
+                    && C.GetFloatStatFast(FloatStat.AvailableOxygen) > 60f)
                 {
-                    C.AddAffliction(ID, -0.5f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Coma, ID, -0.5f * dT);
                 }
                 else
                 {
-                    C.AddAffliction(ID, -0.2f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Coma, ID, -0.2f * dT);
                 }
 
                 // Effects:
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Coma, ID);
 
                 // Unconsciousness
-                if (str > 15)
+                if (str > 15f)
                 {
-                    C.SetSymptomTrue("unconsciousness", 2);
+                    C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                     // Cardiac Arrest
-                    if (str > 40 && HF.Chance(0.03f))
+                    if (str > 40f && HF.Chance(0.03f))
                     {
-                        C.AddAffliction("cardiacarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
                     }
                 }
             })
@@ -1785,15 +1887,15 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive decrease
-                C.AddAffliction(ID, -1f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfAdrenaline, ID, -1f * dT);
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.AfAdrenaline, ID);
 
                 // Effects:
                 // Hyperventilation
-                if (str > 1)
+                if (str > 1f)
                 {
-                    C.SetSymptomTrue("hyperventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hyperventilation, "hyperventilation", 2);
                 }
             })
             .Build()
@@ -1808,7 +1910,7 @@ public class NTAfflictionsToAdd
             builder.New("needlec")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.AddAffliction(ID, -0.15f * dT);
+                C.AddGlobalAfflictionFast(Slots.NeedleC, ID, -0.15f * dT);
             })
             .Build()
             );
@@ -1822,8 +1924,8 @@ public class NTAfflictionsToAdd
             builder.New("afsaline")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.AddAffliction(ID, -0.25f * dT);
-                C.AddAffliction("acidosis", 0.1f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfSaline, ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", 0.1f * dT);
             })
             .Build()
             );
@@ -1840,11 +1942,11 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfRingersSolution, ID, -0.25f * dT);
 
                 // Effects:
                 // Alkalosis
-                C.AddAffliction("alkalosis", 0.1f * dT);
+                C.AddGlobalAfflictionFast(Slots.Alkalosis, "alkalosis", 0.1f * dT);
 
                 // Blood Pressure (in BloodPressure constant)
             })
@@ -1864,13 +1966,14 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.5 per second in XML.
                 // Adjusted, that became 1 per 2 seconds.
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfMannitol, ID, -0.5f * dT);
 
                 // Effects:
                 // Reduce Neurotrauma if Blood Pressure and Hypoxemia conditions are met.
-                if (C.GetAfflictionStrength("bloodpressure") >= 70 && C.GetAfflictionStrength("hypoxemia") <= 30)
+                if (C.GetGlobalStrengthFast(Slots.BloodPressure, "bloodpressure") >= 70f
+                    && C.GetGlobalStrengthFast(Slots.Hypoxemia, "hypoxemia") <= 30f)
                 {
-                    C.AddAffliction("neurotrauma", -2 * dT);
+                    C.AddGlobalAfflictionFast(Slots.Neurotrauma, "neurotrauma", -2f * dT);
                 }
             })
             .Build()
@@ -1889,13 +1992,13 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfImmunosuppressant, ID, -0.25f * dT);
 
                 // Effects:
                 // Reduce Immunity
-                if (C.GetAfflictionStrength("immunity") > 8.5)
+                if (C.GetGlobalStrengthFast(Slots.Immunity, "immunity") > 8.5f)
                 {
-                    C.AddAffliction("immunity", -4 * dT);
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -4f * dT);
                 }
             })
             .Build()
@@ -1913,7 +2016,7 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfPressureDrug, ID, -0.25f * dT);
 
                 // Effects:
                 // Blood Pressure (in BloodPressure constant)
@@ -1933,7 +2036,7 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfThiamine, ID, -0.25f * dT);
 
                 // Effects:
                 // Additional Healing (in HF.NewOrganDamage)
@@ -1953,7 +2056,7 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.25f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfStreptokinase, ID, -0.25f * dT);
 
                 // Effects:
                 // Cures Heart Attack / HemoTransShock in ItemFunctions
@@ -1974,26 +2077,27 @@ public class NTAfflictionsToAdd
                 // Passive Decrease
                 // Originally had a maxstrength of 100, and reduced by 0.25 per second in XML.
                 // Adjusted, that became 0.5 per 2 seconds.
-                C.AddAffliction(ID, -0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.AfAntibiotics, ID, -0.5f * dT);
 
                 // Effects:
                 // Specific Organ Damage
-                C.AddAffliction("organdamage", 0.2f * dT);
-                C.AddAffliction("kidneydamage", 0.175f * dT);
-                C.AddAffliction("liverdamage", 0.175f * dT);
-                C.AddAffliction("heartdamage", 0.1f * dT);
-                C.AddAffliction("lungdamage", 0.1f * dT);
+                C.AddGlobalAfflictionFast(Slots.OrganDamage, "organdamage", 0.2f * dT);
+                C.AddGlobalAfflictionFast(Slots.KidneyDamage, "kidneydamage", 0.175f * dT);
+                C.AddGlobalAfflictionFast(Slots.LiverDamage, "liverdamage", 0.175f * dT);
+                C.AddGlobalAfflictionFast(Slots.HeartDamage, "heartdamage", 0.1f * dT);
+                C.AddGlobalAfflictionFast(Slots.LungDamage, "lungdamage", 0.1f * dT);
 
                 // Reduce Husk Infection
-                if (HF.HasAffliction(C.Human, "huskinfection") && C.GetAfflictionStrength("huskinfection") < 75)
+                if (C.HasGlobalAfflictionFast(Slots.HuskInfection, "huskinfection")
+                    && C.GetGlobalStrengthFast(Slots.HuskInfection, "huskinfection") < 75f)
                 {
-                    C.AddAffliction("huskinfection", -0.5f * dT);
+                    C.AddGlobalAfflictionFast(Slots.HuskInfection, "huskinfection", -0.5f * dT);
                 }
 
                 // Sepsis
-                if (C.GetAfflictionStrength("sepsis") > 0)
+                if (C.GetGlobalStrengthFast(Slots.Sepsis, "sepsis") > 0f)
                 {
-                    C.AddAffliction("sepsis", -1 * dT);
+                    C.AddGlobalAfflictionFast(Slots.Sepsis, "sepsis", -1f * dT);
                 }
             })
             .Build()
@@ -2010,10 +2114,10 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Once it hits 100, remove itself and infected cavity.
-                if (C.GetAfflictionStrength(ID) == 100)
+                if (C.GetGlobalStrengthFast(Slots.CaviClean, ID) == 100f)
                 {
-                    C.SetAffliction(ID, 0);
-                    C.SetAffliction("infectedcavity", 0);
+                    C.SetGlobalAfflictionFast(Slots.CaviClean, ID, 0f);
+                    C.SetGlobalAfflictionFast(Slots.InfectedCavity, "infectedcavity", 0f);
                 }
             })
             .Build()
@@ -2030,43 +2134,43 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Removes on TShockTimeout
-                if (C.GetAfflictionStrength("tshocktimeout") > 0)
+                if (C.GetGlobalStrengthFast(Slots.TShockTimeout, "tshocktimeout") > 0f)
                 {
-                    C.SetAffliction(ID, 0);
+                    C.SetGlobalAfflictionFast(Slots.TraumaticShock, ID, 0f);
                     return;
                 }
 
                 // Passive Decrease
-                bool IsSedated = C.GetBoolStat("sedated");
-                bool IsSafeSurgery = C.GetAfflictionStrength("safesurgery") > 0;
-                bool IsAnesthesized = C.GetAfflictionStrength("anesthesia") > 15;
+                bool IsSedated = C.GetBoolStatFast(BoolStat.Sedated);
+                bool IsSafeSurgery = C.GetGlobalStrengthFast(Slots.SafeSurgery, "safesurgery") > 0f;
+                bool IsAnesthesized = C.GetGlobalStrengthFast(Slots.Anesthesia, "anesthesia") > 15f;
 
                 bool ShouldReduce = (IsSedated && IsSafeSurgery || IsAnesthesized);
 
-                C.AddAffliction(ID, (0.5f + HF.BoolToNum(ShouldReduce, 1.5f)) * -dT);
+                C.AddGlobalAfflictionFast(Slots.TraumaticShock, ID, (0.5f + HF.BoolToNum(ShouldReduce, 1.5f)) * -dT);
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.TraumaticShock, ID);
 
                 // Effects:
                 // Pain & Psychosis
-                if (str > 5)
+                if (str > 5f)
                 {
-                    if (C.GetAfflictionStrength("unconsciousness") < 0.1)
+                    if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") < 0.1f)
                     {
-                        C.AddAffliction("shockpain", (10 * dT));
-                        C.AddAffliction("psychosis", (str / 100 * dT));
+                        C.AddGlobalAfflictionFast(Slots.ShockPain, "shockpain", 10f * dT);
+                        C.AddGlobalAfflictionFast(Slots.Psychosis, "psychosis", str / 100f * dT);
                     }
 
                     // Respiratory Arrest
-                    if (str > 30 && HF.Chance(0.2f))
+                    if (str > 30f && HF.Chance(0.2f))
                     {
-                        C.AddAffliction("respiratoryarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
                     }
 
                     // Cardiac Arrest
-                    if (str > 40 && HF.Chance(0.1f))
+                    if (str > 40f && HF.Chance(0.1f))
                     {
-                        C.AddAffliction("cardiacarrest", 200);
+                        C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
                     }
                 }
             })
@@ -2084,11 +2188,11 @@ public class NTAfflictionsToAdd
             {
                 // Effects:
                 // Vanilla Organ Damage
-                C.AddAffliction("organdamage", 0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.OrganDamage, "organdamage", 0.5f * dT);
 
                 // Specific Organ Damage
-                C.AddAffliction("liverdamage", 0.5f * dT);
-                C.AddAffliction("kidneydamage", 0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.LiverDamage, "liverdamage", 0.5f * dT);
+                C.AddGlobalAfflictionFast(Slots.KidneyDamage, "kidneydamage", 0.5f * dT);
             })
             .Build()
             );
@@ -2103,20 +2207,20 @@ public class NTAfflictionsToAdd
             builder.New("aorticrupture")
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.AorticRupture, ID);
 
-                if (str > 0)
+                if (str > 0f)
                 {
-                    bool conscious = C.GetAfflictionStrength("unconsciousness") <= 0;
+                    bool conscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
 
                     // Unconsciousness
-                    C.SetSymptomTrue("unconsciousness", 2);
+                    C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                     // Chest Pain & Abdominal Pain
-                    if (conscious && !C.GetBoolStat("sedated"))
+                    if (conscious && !C.GetBoolStatFast(BoolStat.Sedated))
                     {
-                        C.SetSymptomTrue("chestpain", 2);
-                        C.SetSymptomTrue("abdominalpain", 2);
+                        C.SetSymptomTrueFast(Symptoms.ChestPain, "chestpain", 2);
+                        C.SetSymptomTrueFast(Symptoms.AbdominalPain, "abdominalpain", 2);
                     }
                 }
             })
@@ -2133,23 +2237,23 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
                 // Passive Regeneration
-                C.AddAffliction(ID, -dT * 0.02f * C.GetFloatStat("clottingrate"));
+                C.AddGlobalAfflictionFast(Slots.InternalBleeding, ID, -dT * 0.02f * C.GetFloatStatFast(FloatStat.ClottingRate));
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.InternalBleeding, ID);
 
                 // Effects:
                 // Blood Loss
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.AddAffliction("bloodloss", (str * (1f / 40f) * dT));
+                    C.AddGlobalAfflictionFast(Slots.Bloodloss, "bloodloss", str * (1f / 40f) * dT);
 
                     // Vomiting Blood
-                    if (str > 50)
+                    if (str > 50f)
                     {
-                        C.SetSymptomTrue("vomitingblood", 2);
+                        C.SetSymptomTrueFast(Symptoms.VomitingBlood, "vomitingblood", 2);
                     }
                 }
             })
@@ -2169,33 +2273,38 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.BoneDamage, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Regeneration
-                C.SetAffliction(ID, (float) HF.OrganDamageCalc(C, str, dT));
+                C.SetGlobalAfflictionFast(Slots.BoneDamage, ID, HF.OrganDamageCalc(C, str, dT));
 
                 // Bone Regeneration
-                if (str < 90)
+                float boneGrowthCount = C.GetFloatStatFast(FloatStat.BonegrowthCount);
+                if (str < 90f)
                 {
-                    C.AddAffliction(ID, -C.GetFloatStat("bonegrowthCount") * 0.3f * dT);
+                    if (boneGrowthCount != 0f)
+                    {
+                        C.AddGlobalAfflictionFast(Slots.BoneDamage, ID, -boneGrowthCount * 0.3f * dT);
+                    }
                 }
-                else if (C.GetFloatStat("bonegrowthCount") >= 6)
+                else if (boneGrowthCount >= 6f)
                 {
-                    C.AddAffliction(ID, -2 * dT);
+                    C.AddGlobalAfflictionFast(Slots.BoneDamage, ID, -2f * dT);
                 }
 
-                if (str <= 90) return;
+                if (str <= 90f) return;
 
                 // Fractures
-                foreach (var limb in HF.LimbsToCheck)
+                List<LimbType> limbs = HF.LimbsToCheck;
+                for (int i = 0; i < limbs.Count; i++)
                 {
                     if (HF.Chance(0.01f))
                     {
-                        HF.BreakLimb(C.Human, limb);
+                        HF.BreakLimb(C.Human, limbs[i]);
                     }
                 }
             })
@@ -2217,7 +2326,11 @@ public class NTAfflictionsToAdd
             .IsConst(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                C.SetAffliction(ID, C.GetFloatStat("slowdown"));
+                float slowdown = C.GetFloatStatFast(FloatStat.Slowdown);
+                if (slowdown > 0f || C.HasAnyAfflictionInSnap(Slots.Slowdown))
+                {
+                    C.SetGlobalAfflictionFast(Slots.Slowdown, ID, slowdown);
+                }
             })
             .Build()
             );
@@ -2232,13 +2345,13 @@ public class NTAfflictionsToAdd
             .IsConst(true)
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
-                if (C.GetAfflictionStrength("spinalcordinjury") > 0
-                   || C.GetAfflictionStrength("anesthesia") > 15
-                   || C.HasSymptom("unconsciousness"))
+                if (C.GetGlobalStrengthFast(Slots.SpinalCordInjury, "spinalcordinjury") > 0f
+                   || C.GetGlobalStrengthFast(Slots.Anesthesia, "anesthesia") > 15f
+                   || C.HasSymptomFast(Symptoms.Unconsciousness, "unconsciousness"))
                 {
-                    float val = Math.Max(5, C.GetAfflictionStrength(ID));
+                    float val = Math.Max(5f, C.GetGlobalStrengthFast(Slots.Stun, ID));
 
-                    C.SetAffliction(ID, val);
+                    C.SetGlobalAfflictionFast(Slots.Stun, ID, val);
                     C.Human.Stun = val;
                 }
                 else
@@ -2313,7 +2426,7 @@ public class NTAfflictionsToAdd
                 // Originally had a maxstrength of 100, and reduced by 1 per second in XML.
                 // Adjusted, that became 0.44 per 2 seconds.
                 // math ain't mathing -cookie
-                C.AddAfflictionLimb(ID, Limb, -1f * dT);
+                C.AddLimbAfflictionFast(Slots.SuturedI, ID, Limb, -1f * dT);
             })
             .Build()
             );
@@ -2332,7 +2445,7 @@ public class NTAfflictionsToAdd
                 // Originally had a maxstrength of 100, and reduced by 1 per second in XML.
                 // Adjusted, that became 0.44 per 2 seconds.
                 // math ain't mathing -cookie
-                C.AddAfflictionLimb(ID, Limb, -0.3f * dT);
+                C.AddLimbAfflictionFast(Slots.SuturedW, ID, Limb, -0.3f * dT);
             })
             .Build()
             );
@@ -2357,25 +2470,24 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Bleeding, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                if (!C.HasAfflictionLimb("tourniqueted", Limb))
+                if (!C.HasAnyAfflictionInSnap(Slots.Tourniqueted)
+                    || !C.HasLimbAfflictionFast(Slots.Tourniqueted, Limb, "tourniqueted"))
                 {
                     // Vanilla formula
-                    C.AddAffliction("bloodloss", str * (1 - HF.GetResistance(C.Human, "bloodloss", Limb)) / 60f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Bloodloss, "bloodloss", str * (1f - C.GetResistanceFast(Slots.Bloodloss, "bloodloss", Limb)) / 60f * dT);
                 }
 
-
                 // Passive Regeneration
-                C.AddAfflictionLimb(ID, Limb, -(C.GetFloatStat("clottingrate") * 0.1f
-                    + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 0.5f
-                    + Math.Clamp(C.GetAfflictionStrengthLimb("bandageddirty", Limb), 0, 1) * 0.25f
+                float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                float dirty = C.HasAnyAfflictionInSnap(Slots.BandagedDirty) ? C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") : 0f;
+                C.AddLimbAfflictionFast(Slots.Bleeding, ID, Limb, -(C.GetFloatStatFast(FloatStat.ClottingRate) * 0.1f
+                    + Math.Clamp(bandaged, 0f, 1f) * 0.5f
+                    + Math.Clamp(dirty, 0f, 1f) * 0.25f
                 ) * dT);
-
-                
-
             })
             .Build()
             );
@@ -2391,11 +2503,11 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.StimulatedBoneGrowth, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                C.AddAfflictionLimb(ID, Limb, -0.5f * dT);
+                C.AddLimbAfflictionFast(Slots.StimulatedBoneGrowth, ID, Limb, -0.5f * dT);
             })
             .Build()
             );
@@ -2410,47 +2522,49 @@ public class NTAfflictionsToAdd
            .IsLimbSpecific(true)
            .SetUpdateAction((C, ID, Limb, dT) =>
            {
-               float str = C.GetAfflictionStrengthLimb(ID, Limb);
+               float str = C.GetLimbStrengthFast(Slots.FracturedExtremity, Limb, ID);
 
-               if (!(str > 0)) return;
+               if (!(str > 0f)) return;
 
-               bool HasCast = HF.HasAfflictionLimb(C.Human, "plastercast", Limb);
-               bool HasBandage = HF.HasAfflictionLimb(C.Human, "bandaged", Limb) || HF.HasAfflictionLimb(C.Human, "bandageddirty", Limb);
+               bool HasCast = C.HasAnyAfflictionInSnap(Slots.PlasterCast)
+                   && C.HasLimbAfflictionFast(Slots.PlasterCast, Limb, "plastercast");
+               bool HasBandage = (C.HasAnyAfflictionInSnap(Slots.Bandaged) && C.HasLimbAfflictionFast(Slots.Bandaged, Limb, "bandaged"))
+                   || (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.HasLimbAfflictionFast(Slots.BandagedDirty, Limb, "bandageddirty"));
 
                // Arms: halt progression between 90-100 if bandaged
                if (Limb == LimbType.LeftArm || Limb == LimbType.RightArm)
                {
-                   if (str > 90 && str < 100 && HasBandage)
+                   if (str > 90f && str < 100f && HasBandage)
                    {
                        return;
                    }
                }
 
                // Passive Increase if no cast
-               C.AddAfflictionLimb(ID, Limb, 2 * HF.BoolToNum(!HasCast) * dT);
+               if (!HasCast)
+               {
+                   C.AddLimbAfflictionFast(Slots.FracturedExtremity, ID, Limb, 2f * dT);
+               }
 
                // Legs: adrenaline causes Bleeding if moving consciously while injured!
-               if (Limb == LimbType.LeftLeg || Limb == LimbType.RightLeg)
+               if (!HasCast && (Limb == LimbType.LeftLeg || Limb == LimbType.RightLeg))
                {
-                   bool ShouldNotBleed =
-                       C.Human.IsRagdolled
-                       || C.Human.IsIncapacitated // Dead, Unconscious (basegame) or Paralyzed (basegame).
-                       || C.GetAfflictionStrength("unconsciousness") > 0
-                       || C.GetAfflictionStrength("paralysis") > 0;
-
-                   bool isMoving = C.Human.AnimController.TargetMovement.LengthSquared() > 0.01f;
-
-                   if (!HasCast && HF.HasAffliction(C.Human, "afadrenaline", 1) && !ShouldNotBleed && isMoving)
+                   if (C.HasGlobalAfflictionFast(Slots.AfAdrenaline, "afadrenaline", 1f)
+                       && !C.Human.IsRagdolled
+                       && !C.Human.IsIncapacitated
+                       && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                       && C.GetGlobalStrengthFast(Slots.Paralysis, "paralysis") <= 0f
+                       && C.Human.AnimController.TargetMovement.LengthSquared() > 0.01f)
                    {
-                       C.AddAfflictionLimb("bleeding", Limb, 5);
+                       C.AddLimbAfflictionFast(Slots.Bleeding, "bleeding", Limb, 5f);
                    }
                }
 
                // Internal Damage if no cast
-               if (!HasCast && !C.GetBoolStat("sedated") && (HF.LimbIsExtremity(Limb) || !HasBandage))
+               if (!HasCast && !C.GetBoolStatFast(BoolStat.Sedated) && (HF.LimbIsExtremity(Limb) || !HasBandage))
                {
-                   C.SetSymptomTrue("intensepain", 2, Limb);
-                   C.AddAfflictionLimb("internaldamage", Limb, 0.1f * dT);
+                   C.SetSymptomTrueFast(Symptoms.IntensePain, "intensepain", 2, Limb);
+                   C.AddLimbAfflictionFast(Slots.InternalDamage, "internaldamage", Limb, 0.1f * dT);
                }
            })
            .Build()
@@ -2466,22 +2580,24 @@ public class NTAfflictionsToAdd
            .IsLimbSpecific(true)
            .SetUpdateAction((C, ID, Limb, dT) =>
            {
-               float str = C.GetAfflictionStrengthLimb(ID, Limb);
+               float str = C.GetLimbStrengthFast(Slots.Dislocation, Limb, ID);
 
-               if (!(str > 0)) return;
+               if (!(str > 0f)) return;
 
                // If painlessness is present, don't cause problems
-               if (C.GetBoolStat("sedated")) return;
+               if (C.GetBoolStatFast(BoolStat.Sedated)) return;
 
-               if (C.GetAfflictionStrengthLimb("plastercast", Limb) <= 0 && C.GetAfflictionStrengthLimb("bandaged", Limb) <= 0 && C.GetAfflictionStrengthLimb("bandageddirty", Limb) <= 0)
+               if ((!C.HasAnyAfflictionInSnap(Slots.PlasterCast) || C.GetLimbStrengthFast(Slots.PlasterCast, Limb, "plastercast") <= 0f)
+                   && (!C.HasAnyAfflictionInSnap(Slots.Bandaged) || C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") <= 0f)
+                   && (!C.HasAnyAfflictionInSnap(Slots.BandagedDirty) || C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") <= 0f))
                {
-                   C.AddAfflictionLimb("internaldamage", Limb, 0.1f * dT);
+                   C.AddLimbAfflictionFast(Slots.InternalDamage, "internaldamage", Limb, 0.1f * dT);
                    if (Limb == LimbType.LeftLeg || Limb == LimbType.RightLeg)
                    {
-                       C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * 0.8f); // slow the character down.
+                       C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.8f); // slow the character down.
                    }
 
-                   C.SetSymptomTrue("intensepain", 2, Limb);
+                   C.SetSymptomTrueFast(Symptoms.IntensePain, "intensepain", 2, Limb);
                }
            })
            .Build()
@@ -2497,11 +2613,14 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Tourniqueted, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                C.AddAfflictionLimb("gangrene", Limb, HF.BoolToNum(HF.Chance(0.1f)) * 0.5f * NTConfig.Hot.GangreneSpeed * dT);
+                if (HF.Chance(0.1f))
+                {
+                    C.AddLimbAfflictionFast(Slots.Gangrene, "gangrene", Limb, 0.5f * NTConfig.Hot.GangreneSpeed * dT);
+                }
             })
             .Build()
             );
@@ -2516,19 +2635,32 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.PlasterCast, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Effects:
                 // Leg slowdown
                 if (Limb == LimbType.LeftLeg || Limb == LimbType.RightLeg)
                 {
-                    C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * 0.8f);
+                    C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.8f);
                 }
 
                 // Heal Fracture
-                HF.BreakLimb(C.Human, Limb, -(100.0f / 300.0f) * dT);
+                LimbType normLimb = NTPerfCache.NormalizeLimbTypeFast(Limb);
+                float healDelta = -(100.0f / 300.0f) * dT;
+                if (normLimb == LimbType.Head)
+                {
+                    C.AddLimbAfflictionFast(Slots.FracturedSkull, "fracturedskull", normLimb, healDelta, C.Human);
+                }
+                else if (normLimb == LimbType.Torso)
+                {
+                    C.AddLimbAfflictionFast(Slots.FracturedRibs, "fracturedribs", normLimb, healDelta, C.Human);
+                }
+                else
+                {
+                    C.AddLimbAfflictionFast(Slots.FracturedExtremity, "fracturedextremity", normLimb, healDelta, C.Human);
+                }
             })
             .Build()
             );
@@ -2553,28 +2685,28 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Gangrene, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Limb must be an extremity
                 if (!HF.LimbIsExtremity(Limb)) return;
 
                 if (HF.LimbIsAmputated(C.Human, Limb))
                 {
-                    C.SetAfflictionLimb(ID, Limb, 0);
+                    C.SetLimbAfflictionFast(Slots.Gangrene, ID, Limb, 0f);
                     return;
                 }
 
-                if (HF.Chance(str < 15 ? 0 : str / 1000))
+                if (HF.Chance(str < 15f ? 0f : str / 1000f))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
+                    C.AddGlobalAfflictionFast(Slots.Sepsis, "sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Passive Regeneration below 15
-                if (str < 15)
+                if (str < 15f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -0.01f * C.GetFloatStat("healingrate") * dT);
+                    C.AddLimbAfflictionFast(Slots.Gangrene, ID, Limb, -0.01f * C.GetFloatStatFast(FloatStat.HealingRate) * dT);
                 }
             })
             .Build()
@@ -2590,40 +2722,44 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Bandaged, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                float WoundDamage = C.GetAfflictionStrengthLimb("burn", Limb)
-                    + C.GetAfflictionStrengthLimb("lacerations", Limb)
-                    + C.GetAfflictionStrengthLimb("gunshotwound", Limb)
-                    + C.GetAfflictionStrengthLimb("bitewounds", Limb)
-                    + C.GetAfflictionStrengthLimb("explosiondamage", Limb);
+                float WoundDamage =
+                    (C.HasAnyAfflictionInSnap(Slots.Burn) ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.Lacerations) ? C.GetLimbStrengthFast(Slots.Lacerations, Limb, "lacerations") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.GunshotWound) ? C.GetLimbStrengthFast(Slots.GunshotWound, Limb, "gunshotwound") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.BiteWounds) ? C.GetLimbStrengthFast(Slots.BiteWounds, Limb, "bitewounds") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.ExplosionDamage) ? C.GetLimbStrengthFast(Slots.ExplosionDamage, Limb, "explosiondamage") : 0f);
 
+                float bleeding = C.HasAnyAfflictionInSnap(Slots.Bleeding) ? C.GetLimbStrengthFast(Slots.Bleeding, Limb, "bleeding") : 0f;
                 float BandageDirtifySpeed = 0.1f
-                    + Math.Clamp(WoundDamage / 100, 0, 0.4f)
-                    + C.GetAfflictionStrengthLimb("bleeding", Limb) / 20;
+                    + Math.Clamp(WoundDamage / 100f, 0f, 0.4f)
+                    + bleeding / 20f;
 
                 // Dirtify bandage over time
-                C.AddAfflictionLimb(ID, Limb, -BandageDirtifySpeed * dT);
+                C.AddLimbAfflictionFast(Slots.Bandaged, ID, Limb, -BandageDirtifySpeed * dT);
 
-                float DirtyBandageStrength = C.GetAfflictionStrengthLimb("bandageddirty", Limb);
+                float DirtyBandageStrength = C.HasAnyAfflictionInSnap(Slots.BandagedDirty)
+                    ? C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty")
+                    : 0f;
 
                 // Transition to dirty bandage
                 if (str <= 0.5f)
                 {
-                    C.SetAfflictionLimb("bandageddirty", Limb, Math.Max(DirtyBandageStrength, 1));
-                    C.SetAfflictionLimb(ID, Limb, 0);
+                    C.SetLimbAfflictionFast(Slots.BandagedDirty, "bandageddirty", Limb, Math.Max(DirtyBandageStrength, 1f));
+                    C.SetLimbAfflictionFast(Slots.Bandaged, ID, Limb, 0f);
                 }
 
-                if (DirtyBandageStrength > 0)
+                if (DirtyBandageStrength > 0f)
                 {
-                    C.AddAfflictionLimb("bandageddirty", Limb, BandageDirtifySpeed * dT);
+                    C.AddLimbAfflictionFast(Slots.BandagedDirty, "bandageddirty", Limb, BandageDirtifySpeed * dT);
                 }
 
                 // Effects:
                 // Slowdown
-                C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * 0.9f);
+                C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.9f);
             })
             .Build()
             );
@@ -2638,31 +2774,32 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                float BandagedStrength = C.GetAfflictionStrengthLimb("bandaged", Limb);
-                if (BandagedStrength > 0)
+                if (C.HasAnyAfflictionInSnap(Slots.Bandaged) && C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") > 0f)
                 {
-                    C.SetAfflictionLimb("bandaged", Limb, 0);
+                    C.SetLimbAfflictionFast(Slots.Bandaged, "bandaged", Limb, 0f);
                 }
 
-                float WoundDamage = C.GetAfflictionStrengthLimb("burn", Limb)
-                    + C.GetAfflictionStrengthLimb("lacerations", Limb)
-                    + C.GetAfflictionStrengthLimb("gunshotwound", Limb)
-                    + C.GetAfflictionStrengthLimb("bitewounds", Limb)
-                    + C.GetAfflictionStrengthLimb("explosiondamage", Limb);
+                float WoundDamage =
+                    (C.HasAnyAfflictionInSnap(Slots.Burn) ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.Lacerations) ? C.GetLimbStrengthFast(Slots.Lacerations, Limb, "lacerations") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.GunshotWound) ? C.GetLimbStrengthFast(Slots.GunshotWound, Limb, "gunshotwound") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.BiteWounds) ? C.GetLimbStrengthFast(Slots.BiteWounds, Limb, "bitewounds") : 0f)
+                    + (C.HasAnyAfflictionInSnap(Slots.ExplosionDamage) ? C.GetLimbStrengthFast(Slots.ExplosionDamage, Limb, "explosiondamage") : 0f);
 
+                float bleeding = C.HasAnyAfflictionInSnap(Slots.Bleeding) ? C.GetLimbStrengthFast(Slots.Bleeding, Limb, "bleeding") : 0f;
                 float BandageDirtifySpeed = 0.1f
-                    + Math.Clamp(WoundDamage / 100, 0, 0.4f)
-                    + C.GetAfflictionStrengthLimb("bleeding", Limb) / 20;
+                    + Math.Clamp(WoundDamage / 100f, 0f, 0.4f)
+                    + bleeding / 20f;
 
-                C.AddAfflictionLimb(ID, Limb, BandageDirtifySpeed * dT);
+                C.AddLimbAfflictionFast(Slots.BandagedDirty, ID, Limb, BandageDirtifySpeed * dT);
 
                 // Effects:
                 // Slowdown
-                C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * 0.9f);
+                C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.9f);
             })
             .Build()
             );
@@ -2677,26 +2814,29 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Iced, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Decrease
-                C.AddAfflictionLimb(ID, Limb, -1.7f * dT);
+                C.AddLimbAfflictionFast(Slots.Iced, ID, Limb, -1.7f * dT);
 
                 // Effects:
                 // Slowdown (5% per limb)
-                C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * 0.95f);
+                C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * 0.95f);
                 
                 // Effects:
                 // Reduce Internal Bleeding if on Torso
                 if (Limb == LimbType.Torso)
                 {
-                    C.AddAffliction("internalbleeding", -0.2f * dT);
+                    C.AddGlobalAfflictionFast(Slots.InternalBleeding, "internalbleeding", -0.2f * dT);
                 }
 
                 // Heal Blunt Force Trauma
-                C.AddAfflictionLimb("blunttrauma", Limb, -Math.Clamp(str, 0f, 1f) * 0.3f * C.GetFloatStat("healingrate") * dT);
+                if (C.HasAnyAfflictionInSnap(Slots.BluntTrauma))
+                {
+                    C.AddLimbAfflictionFast(Slots.BluntTrauma, "blunttrauma", Limb, -Math.Clamp(str, 0f, 1f) * 0.3f * C.GetFloatStatFast(FloatStat.HealingRate) * dT);
+                }
             })
             .Build()
             );
@@ -2712,12 +2852,12 @@ public class NTAfflictionsToAdd
             .SetPriority(AfflictionPriority.MEDIUM)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Ointmented, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Decrease
-                C.AddAfflictionLimb(ID, Limb, -0.6f * dT);
+                C.AddLimbAfflictionFast(Slots.Ointmented, ID, Limb, -0.6f * dT);
             })
             .Build()
             );
@@ -2727,52 +2867,59 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.InfectedWound, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
                 // Bandages counter at most 1.5 while ointment does wayy more.
-                float BandageOrOintment = Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 1.5f  + C.GetAfflictionStrengthLimb("ointmented", Limb) * 3f;
-                float InfectIndex = (-C.GetAfflictionStrength("immunity") / 200f - BandageOrOintment) * dT;
+                float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                float BandageOrOintment = Math.Clamp(bandaged, 0f, 1f) * 1.5f + ointmented * 3f;
+                float InfectIndex = (-C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 200f - BandageOrOintment) * dT;
 
                 // Dirty bandage over open wounds :skull:
-                float WoundGain =
-                    C.GetAfflictionStrengthLimb("burn", Limb)
-                    + C.GetAfflictionStrengthLimb("lacerations", Limb)
-                    + C.GetAfflictionStrengthLimb("gunshotwound", Limb)
-                    + C.GetAfflictionStrengthLimb("bitewounds", Limb)
-                    + C.GetAfflictionStrengthLimb("explosiondamage", Limb);
+                float DirtyBandage = C.HasAnyAfflictionInSnap(Slots.BandagedDirty)
+                    ? C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty")
+                    : 0f;
 
-                float DirtyBandage = C.GetAfflictionStrengthLimb("bandageddirty", Limb);
-
-                // Guess who forgot to do the wound check?
-                if (DirtyBandage > 10 && WoundGain > 5)
+                if (DirtyBandage > 10f)
                 {
-                    InfectIndex += (WoundGain / 40f + DirtyBandage / 20f) * dT;
+                    float WoundGain =
+                        (C.HasAnyAfflictionInSnap(Slots.Burn) ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f)
+                        + (C.HasAnyAfflictionInSnap(Slots.Lacerations) ? C.GetLimbStrengthFast(Slots.Lacerations, Limb, "lacerations") : 0f)
+                        + (C.HasAnyAfflictionInSnap(Slots.GunshotWound) ? C.GetLimbStrengthFast(Slots.GunshotWound, Limb, "gunshotwound") : 0f)
+                        + (C.HasAnyAfflictionInSnap(Slots.BiteWounds) ? C.GetLimbStrengthFast(Slots.BiteWounds, Limb, "bitewounds") : 0f)
+                        + (C.HasAnyAfflictionInSnap(Slots.ExplosionDamage) ? C.GetLimbStrengthFast(Slots.ExplosionDamage, Limb, "explosiondamage") : 0f);
+
+                    if (WoundGain > 5f)
+                    {
+                        InfectIndex += (WoundGain / 40f + DirtyBandage / 20f) * dT;
+                    }
                 }
 
                 InfectIndex /= 5f;
 
-                if (InfectIndex > 0)
+                if (InfectIndex > 0f)
                 {
-                    InfectIndex *= NTConfig.Hot.InfectionRate * Math.Clamp(C.GetAfflictionStrengthLimb("iced", Limb), 1, 10);
+                    float iced = C.HasAnyAfflictionInSnap(Slots.Iced) ? C.GetLimbStrengthFast(Slots.Iced, Limb, "iced") : 0f;
+                    InfectIndex *= NTConfig.Hot.InfectionRate * Math.Clamp(iced, 1f, 10f);
                 }
 
-                C.AddAfflictionLimb(ID, Limb, InfectIndex);
+                C.AddLimbAfflictionFast(Slots.InfectedWound, ID, Limb, InfectIndex);
 
-                if (HF.Chance(str + InfectIndex < 50 ? 0 : (str + InfectIndex) / 1000))
+                if (HF.Chance(str + InfectIndex < 50f ? 0f : (str + InfectIndex) / 1000f))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
+                    C.AddGlobalAfflictionFast(Slots.Sepsis, "sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Effects:
                 // Inflammation
-                if (str > 10)
+                if (str > 10f)
                 {
-                    C.AddAfflictionLimb("inflammation", Limb, 0.5f * dT);
+                    C.AddLimbAfflictionFast(Slots.Inflammation, "inflammation", Limb, 0.5f * dT);
                 }
             })
             .Build()
@@ -2788,56 +2935,56 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.ForeignBody, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Decrease
-                if (str < 15)
+                if (str < 15f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -0.05f * C.GetFloatStat("healingrate") * dT);
+                    C.AddLimbAfflictionFast(Slots.ForeignBody, ID, Limb, -0.05f * C.GetFloatStatFast(FloatStat.HealingRate) * dT);
                 }
 
                 // Arterial Cut chance
-                float ForeignBodyAbove20 = str >= 20 ? str : 0;
-                float ForeignBodyCutChance = (float) Math.Pow(ForeignBodyAbove20 / 100, 6) * 0.5f;
+                float ForeignBodyAbove20 = str >= 20f ? str : 0f;
+                float ForeignBodyCutChance = (float)Math.Pow(ForeignBodyAbove20 / 100f, 6) * 0.5f;
 
-                if (C.GetAfflictionStrengthLimb("bleeding", Limb) > 80 || HF.Chance(ForeignBodyCutChance))
+                float bleeding = C.HasAnyAfflictionInSnap(Slots.Bleeding) ? C.GetLimbStrengthFast(Slots.Bleeding, Limb, "bleeding") : 0f;
+                if (bleeding > 80f || HF.Chance(ForeignBodyCutChance))
                 {
                     HF.ArteryCutLimb(C.Human, Limb);
                 }
 
                 // Effects:
                 // Sepsis
-
                 if (HF.Chance(ForeignBodyCutChance))
                 {
-                    C.AddAffliction("sepsis", dT * NTConfig.Hot.SepsisRate);
+                    C.AddGlobalAfflictionFast(Slots.Sepsis, "sepsis", dT * NTConfig.Hot.SepsisRate);
                 }
 
                 // Inflammation
-                if (str > 15)
+                if (str > 15f)
                 {
-                    C.AddAfflictionLimb("inflammation", Limb, 0.5f * dT);
+                    C.AddLimbAfflictionFast(Slots.Inflammation, "inflammation", Limb, 0.5f * dT);
                 }
 
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float ForeignBodyInfectIndex = str / 40 * dT;
-                C.AddAfflictionLimb("infectedwound", Limb, ForeignBodyInfectIndex / 5);
+                float ForeignBodyInfectIndex = str / 40f * dT;
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, ForeignBodyInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(ForeignBodyInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(ForeignBodyInfectIndex / 3f, 0f, 10f)));
 
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float ForeignBodyDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, ForeignBodyDirtyIndex / 5);
+                    float ForeignBodyDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, ForeignBodyDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(ForeignBodyDirtyIndex / 3, 0, 10)));
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(ForeignBodyDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build()
@@ -2854,52 +3001,40 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Burn, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Decrease
-                if (str < 50)
+                if (str < 50f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -((C.GetAfflictionStrength("immunity") / 3000
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 0.1f
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1) * 0.12f)
-                    * C.GetFloatStat("healingrate") * dT));
+                    float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                    float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                    C.AddLimbAfflictionFast(Slots.Burn, ID, Limb, -((C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 3000f
+                        + Math.Clamp(bandaged, 0f, 1f) * 0.1f
+                        + Math.Clamp(ointmented, 0f, 1f) * 0.12f)
+                    * C.GetFloatStatFast(FloatStat.HealingRate) * dT));
                 }
-
-                /*
-                float burn = str;
-
-                // Conversion:
-                // First-degree Burns
-                C.SetAfflictionLimb("firstdegreeburn", Limb, (float)((burn < 1 || burn > 20) ? 0 : burn * 5));
-
-                // Second-degree Burns
-                C.SetAfflictionLimb("seconddegreeburn", Limb, (float)((burn <= 20 || burn > 50) ? 0 : Math.Max(5, (burn - 20) / 30 * 100)));
-
-                // Third-degree Burns
-                C.SetAfflictionLimb("thirddegreeburn", Limb, (float)(burn <= 50 ? 0 : Math.Clamp((burn - 50) / 50 * 100, 5, 100)));
-                */
 
                 // Effects:
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float BurnInfectIndex = str / 20 * dT;
-                C.AddAfflictionLimb("infectedwound", Limb, BurnInfectIndex / 5);
+                float BurnInfectIndex = str / 20f * dT;
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, BurnInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(BurnInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(BurnInfectIndex / 3f, 0f, 10f)));
 
                 // Dirty Bandage results
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float BurnDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, BurnDirtyIndex / 5);
+                    float BurnDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, BurnDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(BurnDirtyIndex / 3, 0, 10)));
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(BurnDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build()
@@ -2913,17 +3048,45 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float burn = C.GetAfflictionStrengthLimb("burn", Limb);
+                bool hasBurn = C.HasAnyAfflictionInSnap(Slots.Burn);
+                bool hasFirst = C.HasAnyAfflictionInSnap(Slots.FirstDegreeBurn);
+                bool hasSecond = C.HasAnyAfflictionInSnap(Slots.SecondDegreeBurn);
+                bool hasThird = C.HasAnyAfflictionInSnap(Slots.ThirdDegreeBurn);
+                if (!hasBurn && !hasFirst && !hasSecond && !hasThird)
+                {
+                    return;
+                }
+
+                float burn = hasBurn ? C.GetLimbStrengthFast(Slots.Burn, Limb, "burn") : 0f;
+                if (burn < 1f)
+                {
+                    if (hasFirst) C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, 0f);
+                    if (hasSecond) C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, 0f);
+                    if (hasThird) C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, 0f);
+                    return;
+                }
 
                 // Conversion:
                 // First-degree Burns
-                C.SetAfflictionLimb("firstdegreeburn", Limb, (float)((burn < 1 || burn > 20) ? 0 : burn * 5));
+                float firstVal = burn > 20f ? 0f : burn * 5f;
+                if (firstVal > 0f || hasFirst)
+                {
+                    C.SetLimbAfflictionFast(Slots.FirstDegreeBurn, "firstdegreeburn", Limb, firstVal);
+                }
 
                 // Second-degree Burns
-                C.SetAfflictionLimb("seconddegreeburn", Limb, (float)((burn <= 20 || burn > 50) ? 0 : Math.Max(5, (burn - 20) / 30 * 100)));
+                float secondVal = (burn <= 20f || burn > 50f) ? 0f : Math.Max(5f, (burn - 20f) / 30f * 100f);
+                if (secondVal > 0f || hasSecond)
+                {
+                    C.SetLimbAfflictionFast(Slots.SecondDegreeBurn, "seconddegreeburn", Limb, secondVal);
+                }
 
                 // Third-degree Burns
-                C.SetAfflictionLimb("thirddegreeburn", Limb, (float)(burn <= 50 ? 0 : Math.Clamp((burn - 50) / 50 * 100, 5, 100)));
+                float thirdVal = burn <= 50f ? 0f : Math.Clamp((burn - 50f) / 50f * 100f, 5f, 100f);
+                if (thirdVal > 0f || hasThird)
+                {
+                    C.SetLimbAfflictionFast(Slots.ThirdDegreeBurn, "thirddegreeburn", Limb, thirdVal);
+                }
             })
             .Build()
             );
@@ -2956,12 +3119,12 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 200, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.AcidBurn, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
-                C.AddAfflictionLimb("burn", Limb, str);
-                C.SetAfflictionLimb(ID, Limb, 0f);
+                C.AddLimbAfflictionFast(Slots.Burn, "burn", Limb, str);
+                C.SetLimbAfflictionFast(Slots.AcidBurn, ID, Limb, 0f);
             })
             .Build()
             );
@@ -2977,41 +3140,43 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Lacerations, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Regeneration
-                if (str < 50)
+                if (str < 50f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -((
-                            C.GetAfflictionStrength("immunity") / 3000
-                            + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * .1f
-                            + Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1) * .12f
+                    float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                    float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                    C.AddLimbAfflictionFast(Slots.Lacerations, ID, Limb, -((
+                            C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 3000f
+                            + Math.Clamp(bandaged, 0f, 1f) * .1f
+                            + Math.Clamp(ointmented, 0f, 1f) * .12f
                             )
-                            * C.GetFloatStat("healingrate")
+                            * C.GetFloatStatFast(FloatStat.HealingRate)
                             * dT));
                 }
 
                 // Effects:
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float LacerationInfectIndex = str / 40 * dT;
+                float LacerationInfectIndex = str / 40f * dT;
 
-                C.AddAfflictionLimb("infectedwound", Limb, LacerationInfectIndex / 5);
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, LacerationInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(LacerationInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(LacerationInfectIndex / 3f, 0f, 10f)));
 
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float LacerationDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, LacerationDirtyIndex / 5);
+                    float LacerationDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, LacerationDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(LacerationDirtyIndex / 3, 0, 10)));
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(LacerationDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build());
@@ -3027,38 +3192,40 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.GunshotWound, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Regeneration
-                if (str < 50)
+                if (str < 50f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -((
-                        C.GetAfflictionStrength("immunity") / 3000
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 0.1f
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1) * 0.12f
-                    ) * C.GetFloatStat("healingrate") * dT));
+                    float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                    float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                    C.AddLimbAfflictionFast(Slots.GunshotWound, ID, Limb, -((
+                        C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 3000f
+                        + Math.Clamp(bandaged, 0f, 1f) * 0.1f
+                        + Math.Clamp(ointmented, 0f, 1f) * 0.12f
+                    ) * C.GetFloatStatFast(FloatStat.HealingRate) * dT));
                 }
 
                 // Effects:
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float GSWInfectIndex = str / 40 * dT;
-                C.AddAfflictionLimb("infectedwound", Limb, GSWInfectIndex / 5);
+                float GSWInfectIndex = str / 40f * dT;
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, GSWInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(GSWInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(GSWInfectIndex / 3f, 0f, 10f)));
 
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float GSWDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, GSWDirtyIndex / 5);
+                    float GSWDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, GSWDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(GSWDirtyIndex / 3, 0, 10)));
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(GSWDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build());
@@ -3074,41 +3241,40 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
+                float str = C.GetLimbStrengthFast(Slots.ExplosionDamage, Limb, ID);
 
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
-
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Regeneration
-                if (str < 50)
+                if (str < 50f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -((
-                        C.GetAfflictionStrength("immunity") / 3000
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 0.1f
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1) * 0.12f
-                    ) * C.GetFloatStat("healingrate") * dT));
-                    
+                    float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                    float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                    C.AddLimbAfflictionFast(Slots.ExplosionDamage, ID, Limb, -((
+                        C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 3000f
+                        + Math.Clamp(bandaged, 0f, 1f) * 0.1f
+                        + Math.Clamp(ointmented, 0f, 1f) * 0.12f
+                    ) * C.GetFloatStatFast(FloatStat.HealingRate) * dT));
                 }
 
                 // Effects:
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float ExplosionDamageInfectIndex = str / 40 * dT;
-                C.AddAfflictionLimb("infectedwound", Limb, ExplosionDamageInfectIndex / 5);
+                float ExplosionDamageInfectIndex = str / 40f * dT;
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, ExplosionDamageInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(ExplosionDamageInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(ExplosionDamageInfectIndex / 3f, 0f, 10f)));
 
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float ExplosionDamageDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, ExplosionDamageDirtyIndex / 5);
+                    float ExplosionDamageDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, ExplosionDamageDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(ExplosionDamageDirtyIndex / 3f, 0f, 10f)));
-
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(ExplosionDamageDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build());
@@ -3124,39 +3290,40 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.BiteWounds, Limb, ID);
 
-                if (!(str > 0)) return;
+                if (!(str > 0f)) return;
 
                 // Passive Regenerations
-                if (str < 100)
+                if (str < 100f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -((C.GetAfflictionStrength("immunity") / 3000
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1) * 0.1f
-                        + Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1) * 0.12f
-                    ) * C.GetFloatStat("healingrate") * dT));
-                        
+                    float bandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged") : 0f;
+                    float ointmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented") : 0f;
+                    C.AddLimbAfflictionFast(Slots.BiteWounds, ID, Limb, -((C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 3000f
+                        + Math.Clamp(bandaged, 0f, 1f) * 0.1f
+                        + Math.Clamp(ointmented, 0f, 1f) * 0.12f
+                    ) * C.GetFloatStatFast(FloatStat.HealingRate) * dT));
                 }
 
                 // Effects:
                 // Infected Wounds
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float BitesInfectIndex = str / 30 * dT;
+                float BitesInfectIndex = str / 30f * dT;
 
-                C.AddAfflictionLimb("infectedwound", Limb, BitesInfectIndex / 5);
+                C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, BitesInfectIndex / 5f);
 
                 // Decrease Immunity
-                C.AddAffliction("immunity", -(Math.Clamp(BitesInfectIndex / 3, 0, 10)));
+                C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(BitesInfectIndex / 3f, 0f, 10f)));
 
-                if (C.GetAfflictionStrengthLimb("bandageddirty", Limb) > 10)
+                if (C.HasAnyAfflictionInSnap(Slots.BandagedDirty) && C.GetLimbStrengthFast(Slots.BandagedDirty, Limb, "bandageddirty") > 10f)
                 {
-                    float BitesDirtyIndex = str / 40 * dT;
-                    C.AddAfflictionLimb("infectedwound", Limb, BitesDirtyIndex / 5);
+                    float BitesDirtyIndex = str / 40f * dT;
+                    C.AddLimbAfflictionFast(Slots.InfectedWound, "infectedwound", Limb, BitesDirtyIndex / 5f);
 
                     // Decrease Immunity
-                    C.AddAffliction("immunity", -(Math.Clamp(BitesDirtyIndex / 3, 0, 10)));
+                    C.AddGlobalAfflictionFast(Slots.Immunity, "immunity", -(Math.Clamp(BitesDirtyIndex / 3f, 0f, 10f)));
                 }
             })
             .Build()
@@ -3173,29 +3340,25 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.BluntTrauma, Limb, ID);
 
-                if (str == 0) return;
+                if (str == 0f) return;
 
                 // Passive Regeneration
-                if (str < 100)
+                if (str < 100f)
                 {
-
-
-                    float IsIced = Math.Clamp(C.GetAfflictionStrengthLimb("iced", Limb), 0, 1);
-                    float IsBandaged = Math.Clamp(C.GetAfflictionStrengthLimb("bandaged", Limb), 0, 1);
-                    float IsOintmented = Math.Clamp(C.GetAfflictionStrengthLimb("ointmented", Limb), 0, 1);
+                    float IsIced = C.HasAnyAfflictionInSnap(Slots.Iced) ? Math.Clamp(C.GetLimbStrengthFast(Slots.Iced, Limb, "iced"), 0f, 1f) : 0f;
+                    float IsBandaged = C.HasAnyAfflictionInSnap(Slots.Bandaged) ? Math.Clamp(C.GetLimbStrengthFast(Slots.Bandaged, Limb, "bandaged"), 0f, 1f) : 0f;
+                    float IsOintmented = C.HasAnyAfflictionInSnap(Slots.Ointmented) ? Math.Clamp(C.GetLimbStrengthFast(Slots.Ointmented, Limb, "ointmented"), 0f, 1f) : 0f;
 
                     float BFTHealRate = (
-                        C.GetAfflictionStrength("immunity") / 8000
+                        C.GetGlobalStrengthFast(Slots.Immunity, "immunity") / 8000f
                         + IsIced * 0.3f
                         + IsBandaged * 0.1f
                         + IsOintmented * 0.12f
-                    ) * C.GetFloatStat("healingrate") * dT;
+                    ) * C.GetFloatStatFast(FloatStat.HealingRate) * dT;
 
-                    C.AddAfflictionLimb(ID, Limb, -BFTHealRate);
-
-
+                    C.AddLimbAfflictionFast(Slots.BluntTrauma, ID, Limb, -BFTHealRate);
                 }
             })
             .Build()
@@ -3212,13 +3375,13 @@ public class NTAfflictionsToAdd
             .IsLimbSpecific(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.InternalDamage, Limb, ID);
 
-                if (str == 0) return;
+                if (str == 0f) return;
 
-                if (str < 50)
+                if (str < 50f)
                 {
-                    C.AddAfflictionLimb(ID, Limb, -0.05f * C.GetFloatStat("healingrate") * dT);
+                    C.AddLimbAfflictionFast(Slots.InternalDamage, ID, Limb, -0.05f * C.GetFloatStatFast(FloatStat.HealingRate) * dT);
                 }
             })
             .Build()
@@ -3248,120 +3411,134 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.BloodPressure, ID);
+                float BloodAmount = C.GetFloatStatFast(FloatStat.BloodAmount);
 
-                double desiredBloodPressure = (
-                    C.GetFloatStat("bloodamount")
-                    - C.GetAfflictionStrength("tamponade") / 2
-                    - Math.Clamp(C.GetAfflictionStrength("afpressuredrug") * 5, 0, 45)
-                    - Math.Clamp(C.GetAfflictionStrength("anesthesia"), 0, 15)
-                    + Math.Clamp(C.GetAfflictionStrength("afadrenaline") * 10, 0, 30)
-                    + Math.Clamp(C.GetAfflictionStrength("afsaline") * 5, 0, 30)
-                    + Math.Clamp(C.GetAfflictionStrength("afringerssolution") * 5, 0, 30)
-                )
-                    * (1 + 0.5 * Math.Pow(C.GetAfflictionStrength("liverdamage") / 100, 2))
-                    * (1 + 0.5 * Math.Pow(C.GetAfflictionStrength("kidneydamage") / 100, 2))
-                    * (1 + C.GetAfflictionStrength("alcoholwithdrawal") / 200)
-                    * Math.Clamp((100 - C.GetAfflictionStrength("traumaticshock") * 2) / 100, 0, 1)
-                    * ((100 - C.GetAfflictionStrength("fibrillation")) / 100)
-                    * (1 - Math.Min(1, C.GetAfflictionStrength("cardiacarrest")))
-                    * NTC.GetMultiplier(C, "bloodpressure");
+                float baseBp = BloodAmount;
+                float tamponade = C.GetGlobalStrengthFast(Slots.Tamponade, "tamponade");
+                if (tamponade != 0f) baseBp -= tamponade / 2f;
+                float pressureDrug = C.GetGlobalStrengthFast(Slots.AfPressureDrug, "afpressuredrug");
+                if (pressureDrug != 0f) baseBp -= Math.Clamp(pressureDrug * 5f, 0f, 45f);
+                float anesthesia = C.GetGlobalStrengthFast(Slots.Anesthesia, "anesthesia");
+                if (anesthesia != 0f) baseBp -= Math.Clamp(anesthesia, 0f, 15f);
+                float adrenaline = C.GetGlobalStrengthFast(Slots.AfAdrenaline, "afadrenaline");
+                if (adrenaline != 0f) baseBp += Math.Clamp(adrenaline * 10f, 0f, 30f);
+                float saline = C.GetGlobalStrengthFast(Slots.AfSaline, "afsaline");
+                if (saline != 0f) baseBp += Math.Clamp(saline * 5f, 0f, 30f);
+                float ringers = C.GetGlobalStrengthFast(Slots.AfRingersSolution, "afringerssolution");
+                if (ringers != 0f) baseBp += Math.Clamp(ringers * 5f, 0f, 30f);
+
+                double desiredBloodPressure = baseBp;
+                float liverDamage = C.GetGlobalStrengthFast(Slots.LiverDamage, "liverdamage");
+                if (liverDamage != 0f) desiredBloodPressure *= (1 + 0.5 * Math.Pow(liverDamage / 100f, 2));
+                float kidneyDamage = C.GetGlobalStrengthFast(Slots.KidneyDamage, "kidneydamage");
+                if (kidneyDamage != 0f) desiredBloodPressure *= (1 + 0.5 * Math.Pow(kidneyDamage / 100f, 2));
+                float alcoholWithdrawal = C.GetGlobalStrengthFast(Slots.AlcoholWithdrawal, "alcoholwithdrawal");
+                if (alcoholWithdrawal != 0f) desiredBloodPressure *= (1f + alcoholWithdrawal / 200f);
+                float traumaticShock = C.GetGlobalStrengthFast(Slots.TraumaticShock, "traumaticshock");
+                if (traumaticShock != 0f) desiredBloodPressure *= Math.Clamp((100f - traumaticShock * 2f) / 100f, 0f, 1f);
+                float fibrillation = C.GetGlobalStrengthFast(Slots.Fibrillation, "fibrillation");
+                if (fibrillation != 0f) desiredBloodPressure *= ((100f - fibrillation) / 100f);
+                float cardiacArrest = C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest");
+                if (cardiacArrest != 0f) desiredBloodPressure *= (1f - Math.Min(1f, cardiacArrest));
+                desiredBloodPressure *= NTC.GetMultiplier(C, "bloodpressure");
+
+                if (str == 100f && desiredBloodPressure == 100.0 && BloodAmount >= 60f)
+                {
+                    return;
+                }
 
                 float bloodPressureLerp = 0.2f * NTC.GetMultiplier(C, "bloodpressurerate");
 
                 if (desiredBloodPressure > str)
                 {
-                    bloodPressureLerp /= 3;
+                    bloodPressureLerp /= 3f;
                 }
 
                 // Move to desired amount
-                C.SetAffliction(ID, (float)Math.Clamp(Double.Lerp(str, desiredBloodPressure, bloodPressureLerp), 5, 200));
+                C.SetGlobalAfflictionFast(Slots.BloodPressure, ID, (float)Math.Clamp(Double.Lerp(str, desiredBloodPressure, bloodPressureLerp), 5, 200));
 
                 // Effects:
-                bool IsConscious = C.GetAfflictionStrength("unconsciousness") <= 0;
-                bool IsSedated = C.GetBoolStat("sedated");
-
                 // Hyperventilation
-                if (str < 80)
+                if (str < 80f)
                 {
-                    C.SetSymptomTrue("hyperventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hyperventilation, "hyperventilation", 2);
 
                     // Lightheadedness & Headache
-                    if (str < 60)
+                    if (str < 60f)
                     {
+                        bool IsConscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
                         if (IsConscious)
                         {
-                            C.SetSymptomTrue("lightheadedness", 2);
+                            C.SetSymptomTrueFast(Symptoms.Lightheadedness, "lightheadedness", 2);
 
-                            if (!IsSedated)
+                            if (!C.GetBoolStatFast(BoolStat.Sedated))
                             {
-                                C.SetSymptomTrue("headache", 2);
+                                C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                             }
                         }
 
                         // Blurred Vision
-                        if (str < 55)
+                        if (str < 55f)
                         {
                             if (IsConscious)
                             {
-                                C.SetSymptomTrue("blurredvision", 2);
+                                C.SetSymptomTrueFast(Symptoms.BlurredVision, "blurredvision", 2);
                             }
 
                             // Pale Skin
-                            if (str < 50)
+                            if (str < 50f)
                             {
-                                C.SetSymptomTrue("paleskin", 2);
+                                C.SetSymptomTrueFast(Symptoms.PaleSkin, "paleskin", 2);
 
                                 // Confusion
-                                if (str < 30)
+                                if (str < 30f && IsConscious)
                                 {
-                                    if (IsConscious)
-                                    {
-                                        C.SetSymptomTrue("confusion", 2);
-                                    }
+                                    C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", 2);
                                 }
                             }
                         }
                     }
                 }
 
-                // Prevent the earlier nesting from bugging out certain symptoms
-                float BloodAmount = C.GetFloatStat("bloodamount");
-
                 // Pale Skin
-                if (BloodAmount < 60)
+                if (BloodAmount < 60f)
                 {
-                    C.SetSymptomTrue("paleskin", 2);
+                    C.SetSymptomTrueFast(Symptoms.PaleSkin, "paleskin", 2);
 
                     // Headache
-                    if (BloodAmount < 50)
+                    if (BloodAmount < 50f)
                     {
-                        if (IsConscious && !IsSedated)
+                        if (C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                            && !C.GetBoolStatFast(BoolStat.Sedated))
                         {
-                            C.SetSymptomTrue("headache", 2);
+                            C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                         }
 
                         // Weakness
-                        if (BloodAmount < 40)
+                        if (BloodAmount < 40f)
                         {
-                            C.SetSymptomTrue("weakness", 2);
+                            C.SetSymptomTrueFast(Symptoms.Weakness, "weakness", 2);
                         }
                     }
                 }
 
                 // Heart Attack + Stroke
-                if (str > 150)
+                if (str > 150f)
                 {
-                    if (C.GetAfflictionStrength("afstreptokinase") <= 0 && C.GetAfflictionStrength("heartremoved") <= 0 && HF.Chance((float)(NTConfig.Hot.HeartAttackChance * ((str - 150) / 50 * 0.02f))))
+                    float strepto = C.GetGlobalStrengthFast(Slots.AfStreptokinase, "afstreptokinase");
+                    if (strepto <= 0f
+                        && C.GetGlobalStrengthFast(Slots.HeartRemoved, "heartremoved") <= 0f
+                        && HF.Chance(NTConfig.Hot.HeartAttackChance * ((str - 150f) / 50f * 0.02f)))
                     {
-                        C.AddAffliction("heartattack", 50);
+                        C.AddGlobalAfflictionFast(Slots.HeartAttack, "heartattack", 50f);
                     }
 
-                    if (HF.Chance((float)(NTConfig.Hot.StrokeChance * ((str - 150) / 50 * 0.02f + Math.Clamp(C.GetAfflictionStrength("afstreptokinase"), 0, 1) * 0.05f))))
+                    if (HF.Chance(NTConfig.Hot.StrokeChance * ((str - 150f) / 50f * 0.02f + Math.Clamp(strepto, 0f, 1f) * 0.05f)))
                     {
-                        C.AddAffliction("stroke", 5);
+                        C.AddGlobalAfflictionFast(Slots.Stroke, "stroke", 5f);
                     }
                 }
             })
@@ -3378,81 +3555,99 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) => 
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                C.SetFloatStat("availableoxygen", Math.Min(C.GetFloatStat("availableoxygen"), 100f - C.GetAfflictionStrength("pneumothorax") / 2f));
+                float availOxy = C.GetFloatStatFast(FloatStat.AvailableOxygen);
+                float pneumo = C.GetGlobalStrengthFast(Slots.Pneumothorax, "pneumothorax");
+                float clampedOxy = Math.Min(availOxy, 100f - pneumo / 2f);
+                if (clampedOxy != availOxy)
+                {
+                    availOxy = clampedOxy;
+                    C.SetFloatStatFast(FloatStat.AvailableOxygen, availOxy);
+                }
+
+                float str = C.GetGlobalStrengthFast(Slots.Hypoxemia, ID);
+                float bloodAmount = C.GetFloatStatFast(FloatStat.BloodAmount);
+                float bp = C.GetGlobalStrengthFast(Slots.BloodPressure, "bloodpressure");
+
+                if (str == 0f && availOxy >= 50f && bp >= 70f && bloodAmount >= 60f && !C.HasAnyAfflictionInSnap(Slots.Hypoxemia))
+                {
+                    return;
+                }
 
                 float HypoxemiaGain = NTC.GetMultiplier(C, "hypoxemiagain");
-                float RegularHypoxemiaChange = (-C.GetFloatStat("availableoxygen") + 50f) / 8f;
+                float RegularHypoxemiaChange = (-availOxy + 50f) / 8f;
 
-                if (RegularHypoxemiaChange > 0)
+                if (RegularHypoxemiaChange > 0f)
                 {
                     RegularHypoxemiaChange *= HypoxemiaGain;
                 }
                 else
                 {
-                    RegularHypoxemiaChange = (float) Double.Lerp(RegularHypoxemiaChange * 2, 0, Math.Clamp((50 - C.GetFloatStat("bloodamount")) / 50, 0, 1));
+                    RegularHypoxemiaChange = (float)Double.Lerp(RegularHypoxemiaChange * 2, 0, Math.Clamp((50 - bloodAmount) / 50, 0, 1));
                 }
 
-                float str = C.GetAfflictionStrength(ID);
-
                 // Passively Increase / Decrease
-                C.SetAffliction(ID, Math.Clamp(
+                C.SetGlobalAfflictionFast(Slots.Hypoxemia, ID, Math.Clamp(
                     str + (
-                        -Math.Min(0, (C.GetAfflictionStrength("bloodpressure") - 70) / 7) * HypoxemiaGain
-                        - Math.Min(0, (C.GetFloatStat("bloodamount") - 60) / 4) * HypoxemiaGain
+                        -Math.Min(0f, (bp - 70f) / 7f) * HypoxemiaGain
+                        - Math.Min(0f, (bloodAmount - 60f) / 4f) * HypoxemiaGain
                         + RegularHypoxemiaChange
                     ) * dT,
-                    0, 100
+                    0f, 100f
                 ));
 
                 // Effects:
                 // Bone Damage
-                C.AddAffliction("bonedamage", str / 1000 * NTC.GetMultiplier(C, "bonedamagegain") * dT);
+                if (str != 0f)
+                {
+                    C.AddGlobalAfflictionFast(Slots.BoneDamage, "bonedamage", str / 1000f * NTC.GetMultiplier(C, "bonedamagegain") * dT);
+                }
 
                 // Hyperventilation
-                if (str > 10)
+                if (str > 10f)
                 {
-                    C.SetSymptomTrue("hyperventilation", 2);
+                    C.SetSymptomTrueFast(Symptoms.Hyperventilation, "hyperventilation", 2);
 
                     // Shortness of Breath
-                    if (str > 20)
+                    if (str > 20f)
                     {
-                        if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                        if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f)
                         {
-                            C.SetSymptomTrue("shortnessofbreath", 2);
+                            C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                         }
 
                         // Headache
-                        if (str > 40)
+                        if (str > 40f)
                         {
-                            if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                            bool conscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
+                            if (conscious)
                             {
-                                C.SetSymptomTrue("headache", 2);
+                                C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                             }
 
                             // Confusion
-                            if (str > 50)
+                            if (str > 50f)
                             {
-                                if (C.GetAfflictionStrength("unconsciousness") <= 0)
+                                if (conscious)
                                 {
-                                    C.SetSymptomTrue("confusion", 2);
+                                    C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", 2);
                                 }
 
                                 // Respiratory Arrest
-                                if (str > 70 && HF.Chance(0.05f))
+                                if (str > 70f && HF.Chance(0.05f))
                                 {
-                                    C.AddAffliction("respiratoryarrest", 200);
+                                    C.AddGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 200f);
                                 }
 
                                 // Unconsciousness & Cardiac Arrest
-                                if (str > 80)
+                                if (str > 80f)
                                 {
-                                    C.SetSymptomTrue("unconsciousness", 2);
+                                    C.SetSymptomTrueFast(Symptoms.Unconsciousness, "unconsciousness", 2);
 
                                     if (HF.Chance(0.01f))
                                     {
-                                        C.AddAffliction("cardiacarrest", 200);
+                                        C.AddGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 200f);
                                     }
                                 }
                             }
@@ -3472,34 +3667,35 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Alkalosis, ID);
 
                 // Passive Increase / Decrease
-                C.AddAffliction(ID, -dT * 0.03f);
+                C.AddGlobalAfflictionFast(Slots.Alkalosis, ID, -dT * 0.03f);
 
                 // Alkalosis Interaction
-                if (C.GetAfflictionStrength("acidosis") > 1f && str > 1f)
+                float acidosis = C.GetGlobalStrengthFast(Slots.Acidosis, "acidosis");
+                if (acidosis > 1f && str > 1f)
                 {
-                    float min = Math.Min(C.GetAfflictionStrength("acidosis"), str);
-                    C.AddAffliction("acidosis", -min);
-                    C.AddAffliction(ID, -min);
+                    float min = Math.Min(acidosis, str);
+                    C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", -min);
+                    C.AddGlobalAfflictionFast(Slots.Alkalosis, ID, -min);
                 }
 
                 // Effects:
                 // Palpitations
                 if (str > 20f)
                 {
-                    if (C.GetAfflictionStrength("cardiacarrest") <= 0f)
+                    if (C.GetGlobalStrengthFast(Slots.CardiacArrest, "cardiacarrest") <= 0f)
                     {
-                        C.SetSymptomTrue("palpitations", 2);
+                        C.SetSymptomTrueFast(Symptoms.Palpitations, "palpitations", 2);
                     }
 
                     // Seizures
                     if (str > 60f && HF.Chance(0.05f))
                     {
-                        C.AddAffliction("seizure", 10f);
+                        C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                     }
                 }
             })
@@ -3517,50 +3713,50 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
                 // Passive Decrease
-                C.AddAffliction(ID, -dT * 0.03f);
+                C.AddGlobalAfflictionFast(Slots.Acidosis, ID, -dT * 0.03f);
 
                 // Effects:
                 // Fibrillation (in IncreasedHeartrate constant)
                 // Increased Heartrate (in IncreasedHeartrate constant)
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Acidosis, ID);
 
                 // Confusion
-                if (str > 15)
+                if (str > 15f)
                 {
-                    bool IsConscious = C.GetAfflictionStrength("unconsciousness") <= 0f;
+                    bool IsConscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
 
                     if (IsConscious)
                     {
-                        C.SetSymptomTrue("confusion", 2);
+                        C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", 2);
 
                         // Headache
-                        if (str > 20)
+                        if (str > 20f)
                         {
-                            C.SetSymptomTrue("headache", 2);
+                            C.SetSymptomTrueFast(Symptoms.Headache, "headache", 2);
                         }
                     }
 
                     // Weakness
-                    if (str > 35)
+                    if (str > 35f)
                     {
-                        C.SetSymptomTrue("weakness", 2);
+                        C.SetSymptomTrueFast(Symptoms.Weakness, "weakness", 2);
 
-                        if (str > 60)
+                        if (str > 60f)
                         {
                             // Coma
-                            if (HF.Chance(0.05f + (float)(str - 60f) / 100f))
+                            if (HF.Chance(0.05f + (str - 60f) / 100f))
                             {
-                                C.AddAffliction("coma", 14);
+                                C.AddGlobalAfflictionFast(Slots.Coma, "coma", 14f);
                             }
 
                             // Seizures
                             if (HF.Chance(0.05f))
                             {
-                                C.AddAffliction("seizure", 10);
+                                C.AddGlobalAfflictionFast(Slots.Seizure, "seizure", 10f);
                             }
                         }
                     }
@@ -3578,51 +3774,52 @@ public class NTAfflictionsToAdd
             builder.New("hemotransfusionshock")
             .SetUpdateAction((C,ID,Limb,dT) =>
             {
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.HemoTransfusionShock, ID);
 
                 // Effects:
-                if (str < 90)
+                if (str < 90f)
                 {
-                    bool IsConscious = C.GetAfflictionStrength("unconsciousness") <= 0;
-                    bool IsSedated = C.GetBoolStat("sedated");
+                    bool IsConscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
+                    bool IsSedated = C.GetBoolStatFast(BoolStat.Sedated);
+                    bool noRespArrest = C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") <= 0f;
 
                     // Wheezing
-                    if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                    if (noRespArrest)
                     {
-                        C.SetSymptomTrue("wheezing", 2);
+                        C.SetSymptomTrueFast(Symptoms.Wheezing, "wheezing", 2);
                     }
 
                     // Nausea
-                    C.SetSymptomTrue("nausea_nt", 2);
+                    C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", 2);
 
                     // Abdominal Pain
-                    if (str < 80)
+                    if (str < 80f)
                     {
                         if (IsConscious && !IsSedated)
                         {
-                            C.SetSymptomTrue("abdominalpain", 2);
+                            C.SetSymptomTrueFast(Symptoms.AbdominalPain, "abdominalpain", 2);
                         }
 
                         // Shortness of Breath
-                        if (str < 70)
+                        if (str < 70f)
                         {
-                            if (C.GetAfflictionStrength("respiratoryarrest") <= 0)
+                            if (noRespArrest)
                             {
-                                C.SetSymptomTrue("shortnessofbreath", 2);
+                                C.SetSymptomTrueFast(Symptoms.ShortnessOfBreath, "shortnessofbreath", 2);
                             }
 
                             // Chest Pain
-                            if (str < 60)
+                            if (str < 60f)
                             {
                                 if (IsConscious && !IsSedated)
                                 {
-                                    C.SetSymptomTrue("chestpain", 2);
+                                    C.SetSymptomTrueFast(Symptoms.ChestPain, "chestpain", 2);
                                 }
 
                                 // Vomiting
-                                if (str < 40)
+                                if (str < 40f)
                                 {
-                                    C.SetSymptomTrue("vomiting", 2);
+                                    C.SetSymptomTrueFast(Symptoms.Vomiting, "vomiting", 2);
                                 }
                             }
                         }
@@ -3642,43 +3839,48 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Does not progress in Stasis
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Sepsis, ID);
 
                 // Passive Increase
                 if (str > 0.1f)
                 {
-                    C.AddAffliction(ID, 0.05f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Sepsis, ID, 0.05f * dT);
                 }
 
                 // Effects:
                 // Bone Damage
-                C.AddAffliction("bonedamage", str / 500f * (float) NTC.GetMultiplier(C, "bonedamagegain") * dT);
+                if (str != 0f)
+                {
+                    C.AddGlobalAfflictionFast(Slots.BoneDamage, "bonedamage", str / 500f * NTC.GetMultiplier(C, "bonedamagegain") * dT);
+                }
 
                 // Fever
-                if (str > 5)
+                if (str > 5f)
                 {
-                    C.SetSymptomTrue("fever", 2);
+                    C.SetSymptomTrueFast(Symptoms.Fever, "fever", 2);
 
                     // Gangrene
-                    foreach (LimbType limb in HF.LimbsToCheck)
+                    List<LimbType> limbs = HF.LimbsToCheck;
+                    for (int i = 0; i < limbs.Count; i++)
                     {
+                        LimbType limb = limbs[i];
                         if (HF.LimbIsExtremity(limb) && HF.Chance(0.04f))
                         {
-                            C.AddAfflictionLimb("gangrene", limb, (0.5f + str / 150f) * NTConfig.Hot.GangreneSpeed * dT);
+                            C.AddLimbAfflictionFast(Slots.Gangrene, "gangrene", limb, (0.5f + str / 150f) * NTConfig.Hot.GangreneSpeed * dT);
                         }
                     }
 
                     // Hyperventilation
-                    if (str > 15)
+                    if (str > 15f)
                     {
-                        C.SetSymptomTrue("hyperventilation", 2);
+                        C.SetSymptomTrueFast(Symptoms.Hyperventilation, "hyperventilation", 2);
 
                         // Confusion
-                        if (str > 40 && C.GetAfflictionStrength("unconsciousness") <= 0)
+                        if (str > 40f && C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f)
                         {
-                            C.SetSymptomTrue("confusion", 2);
+                            C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", 2);
                         }
                     }
                 }
@@ -3697,22 +3899,30 @@ public class NTAfflictionsToAdd
             .IsConst(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID, -1) == -1)
+                float str = C.GetGlobalStrengthFast(Slots.Immunity, ID, -1f);
+                if (str == 100f && dT >= 0f)
+                {
+                    return;
+                }
+
+                if (str == -1f)
                 {
                     if (NTBloodTypes.HasBloodType(C.Human))
                     {
-                        C.SetAffliction(ID, 100f);
+                        C.SetGlobalAfflictionFast(Slots.Immunity, ID, 100f);
                     }
                     else
                     {
-                        C.SetAffliction(ID, 100f);
+                        C.SetGlobalAfflictionFast(Slots.Immunity, ID, 100f);
                         NTBloodTypes.TryRandomizeBlood(C.Human);
                     }
+                    str = C.GetGlobalStrengthFast(Slots.Immunity, ID, -1f);
                 }
 
-                if (C.GetBoolStat("stasis")) return;
+                if (C.GetBoolStatFast(BoolStat.Stasis)) return;
 
-                C.SetAffliction(ID, (float) Math.Clamp(C.GetAfflictionStrength(ID) + (0.5 + C.GetAfflictionStrength(ID, -1) / 100) * dT, 5f, 100f)); 
+                float cur = str == -1f ? 0f : str;
+                C.SetGlobalAfflictionFast(Slots.Immunity, ID, (float)Math.Clamp(cur + (0.5 + str / 100f) * dT, 5f, 100f));
             })
             .Build()
             );
@@ -3809,7 +4019,7 @@ public class NTAfflictionsToAdd
             {
                 // Effects:
                 // Alkalosis
-                C.AddAffliction("alkalosis", Math.Clamp(C.GetAfflictionStrength(ID), 0f, 1f) * 0.1f * dT);
+                C.AddGlobalAfflictionFast(Slots.Alkalosis, "alkalosis", Math.Clamp(C.GetGlobalStrengthFast(Slots.Vomiting, ID), 0f, 1f) * 0.1f * dT);
             })
             .Build()
             );
@@ -3905,11 +4115,11 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                var str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.NauseaNt, ID);
 
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.AddAffliction("alkalosis", Math.Clamp(str, 0, 1) * 0.1f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Alkalosis, "alkalosis", Math.Clamp(str, 0f, 1f) * 0.1f * dT);
                 }
             })
             .Build()
@@ -3960,10 +4170,10 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength("respiratoryarrest") > 0)
+                if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") > 0f)
                 {
-                    C.SetAffliction(ID, 0f);
-                    C.SetSymptomFalse(ID);
+                    C.SetGlobalAfflictionFast(Slots.ShortnessOfBreath, ID, 0f);
+                    C.SetSymptomFalseFast(Symptoms.ShortnessOfBreath, ID);
                     return;
                 }
             })
@@ -3983,25 +4193,36 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Removal Conditions
-                bool keep = C.GetAfflictionStrength("unconsciousness") <= 0
-                        && (C.HasSymptom("onwheelchair") || HF.GetOuterWearIdentifier(C.Human) == "nt_wheelchair");
+                Item? outerWear = HF.GetItemInOuterWear(C.Human);
+                bool keep = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
+                        && (C.HasSymptomFast(Symptoms.OnWheelchair, "onwheelchair")
+                            || (outerWear != null && outerWear.Prefab.Identifier == NtWheelchairId));
 
-                C.SetAffliction(ID, HF.BoolToNum(keep, 2f));
-                if (!keep) C.SetSymptomFalse(ID);
-
-                if (keep)
+                if (keep || C.HasAnyAfflictionInSnap(Slots.OnWheelchair))
                 {
-                    float SpeedMult = .8f;
-                    List<LimbType> Arms = [LimbType.LeftArm, LimbType.RightArm];
-
-                    foreach (LimbType Arm in Arms)
-                    {
-                        if (HF.LimbIsBroken(C.Human, Arm, true) || HF.LimbIsDislocated(C.Human, Arm, true) || HF.LimbIsAmputated(C.Human, Arm)) SpeedMult -= .2f;
-                    }
-
-                    C.SetFloatStat("speedmultiplier", C.GetFloatStat("speedmultiplier") * SpeedMult); // slow the character down.
-
+                    C.SetGlobalAfflictionFast(Slots.OnWheelchair, ID, keep ? 2f : 0f);
                 }
+                if (!keep)
+                {
+                    C.SetSymptomFalseFast(Symptoms.OnWheelchair, ID);
+                    return;
+                }
+
+                float SpeedMult = .8f;
+                if ((C.HasAnyAfflictionInSnap(Slots.FracturedExtremity) && C.HasLimbAfflictionFast(Slots.FracturedExtremity, LimbType.LeftArm, "fracturedextremity", 100f))
+                    || (C.HasAnyAfflictionInSnap(Slots.Dislocation) && C.HasLimbAfflictionFast(Slots.Dislocation, LimbType.LeftArm, "dislocation", 100f))
+                    || HF.LimbIsAmputated(C.Human, LimbType.LeftArm))
+                {
+                    SpeedMult -= .2f;
+                }
+                if ((C.HasAnyAfflictionInSnap(Slots.FracturedExtremity) && C.HasLimbAfflictionFast(Slots.FracturedExtremity, LimbType.RightArm, "fracturedextremity", 100f))
+                    || (C.HasAnyAfflictionInSnap(Slots.Dislocation) && C.HasLimbAfflictionFast(Slots.Dislocation, LimbType.RightArm, "dislocation", 100f))
+                    || HF.LimbIsAmputated(C.Human, LimbType.RightArm))
+                {
+                    SpeedMult -= .2f;
+                }
+
+                C.SetFloatStatFast(FloatStat.SpeedMultiplier, C.GetFloatStatFast(FloatStat.SpeedMultiplier) * SpeedMult); // slow the character down.
             })
             .Build()
             );
@@ -4017,18 +4238,17 @@ public class NTAfflictionsToAdd
             .SetStrengths(0, 2, 0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-
                 // Readability / 10 ?
-                bool keep = C.GetAfflictionStrength("unconsciousness") <= 0
+                bool keep = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f
                     && !C.Human.IsClimbing
-                    && !(C.GetBoolStat("wheelchaired"))
-                    && (C.HasSymptom("forceprone")
-                    || (C.GetBoolStat("lockleftleg") && C.GetBoolStat("lockrightleg")));
+                    && !C.GetBoolStatFast(BoolStat.Wheelchaired)
+                    && (C.HasSymptomFast(Symptoms.ForceProne, "forceprone")
+                    || (C.GetBoolStatFast(BoolStat.LockLeftLeg) && C.GetBoolStatFast(BoolStat.LockRightLeg)));
 
-                C.SetAffliction(ID, HF.BoolToNum(keep, 2f));
-
-                if (!keep) C.SetAffliction(ID, 0);
-
+                if (keep || C.HasAnyAfflictionInSnap(Slots.ForceProne))
+                {
+                    C.SetGlobalAfflictionFast(Slots.ForceProne, ID, keep ? 2f : 0f);
+                }
             })
             .Build()
             );
@@ -4043,17 +4263,16 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-
-                if(C.GetAfflictionStrength("respiratoryarrest") > 0)
+                if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") > 0f)
                 {
-                    C.SetAffliction(ID, 0f);
-                    C.SetSymptomFalse(ID);
+                    C.SetGlobalAfflictionFast(Slots.Hyperventilation, ID, 0f);
+                    C.SetSymptomFalseFast(Symptoms.Hyperventilation, ID);
                     return;
                 }
 
                 // Effects:
                 // Alkalosis
-                C.AddAffliction("alkalosis", Math.Clamp(C.GetAfflictionStrength(ID), 0f, 1f) * 0.09f * dT);
+                C.AddGlobalAfflictionFast(Slots.Alkalosis, "alkalosis", Math.Clamp(C.GetGlobalStrengthFast(Slots.Hyperventilation, ID), 0f, 1f) * 0.09f * dT);
             })
             .Build()
             );
@@ -4068,26 +4287,28 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength("respiratoryarrest") > 0)
+                if (C.GetGlobalStrengthFast(Slots.RespiratoryArrest, "respiratoryarrest") > 0f)
                 {
-                    C.SetAffliction(ID, 0f);
-                    C.SetSymptomFalse(ID);
+                    C.SetGlobalAfflictionFast(Slots.Hypoventilation, ID, 0f);
+                    C.SetSymptomFalseFast(Symptoms.Hypoventilation, ID);
                     return;
                 }
                 // Counteracting with Hyperventilation
-                if (C.GetAfflictionStrength("hyperventilation") > 0 && C.GetAfflictionStrength(ID) > 0)
+                if (C.GetGlobalStrengthFast(Slots.Hyperventilation, "hyperventilation") > 0f
+                    && C.GetGlobalStrengthFast(Slots.Hypoventilation, ID) > 0f)
                 {
-                    C.SetAffliction(ID, 0f);
-                    C.SetSymptomFalse(ID);
-                    C.SetAffliction("hyperventilation", 0f);
-                    C.SetSymptomFalse("hyperventilation");
+                    C.SetGlobalAfflictionFast(Slots.Hypoventilation, ID, 0f);
+                    C.SetSymptomFalseFast(Symptoms.Hypoventilation, ID);
+                    C.SetGlobalAfflictionFast(Slots.Hyperventilation, "hyperventilation", 0f);
+                    C.SetSymptomFalseFast(Symptoms.Hyperventilation, "hyperventilation");
                 }
 
                 // Effects:
                 // Acidosis
-                if (C.GetAfflictionStrength(ID) > 0 && C.GetAfflictionStrength("artificialventilation") <= 0.1)
+                if (C.GetGlobalStrengthFast(Slots.Hypoventilation, ID) > 0f
+                    && C.GetGlobalStrengthFast(Slots.ArtificialVentilation, "artificialventilation") <= 0.1f)
                 {
-                    C.AddAffliction("acidosis", 0.09f * dT);
+                    C.AddGlobalAfflictionFast(Slots.Acidosis, "acidosis", 0.09f * dT);
                 }
             })
             .Build());
@@ -4102,38 +4323,38 @@ public class NTAfflictionsToAdd
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
                 // Passive Regeneration
-                C.AddAffliction(ID, -0.01f * dT);
+                C.AddGlobalAfflictionFast(Slots.Concussion, ID, -0.01f * dT);
 
-                float str = C.GetAfflictionStrength(ID);
+                float str = C.GetGlobalStrengthFast(Slots.Concussion, ID);
 
-                if (str <= 0) return;
+                if (str <= 0f) return;
 
                 // Effects:
                 // Random Symptom
                 if (HF.Chance(Math.Clamp(str / 10f * 0.08f, 0.02f, 0.08f)))
                 {
                     double case_ = Random.Shared.NextDouble();
-                    bool IsConscious = C.GetAfflictionStrength("unconsciousness") <= 0;
+                    bool IsConscious = C.GetGlobalStrengthFast(Slots.Unconsciousness, "unconsciousness") <= 0f;
 
                     if (case_ < 0.25)
                     {
                         // Nausea
-                        C.SetSymptomTrue("nausea_nt", (int)(5 + Random.Shared.NextDouble() * 10));
+                        C.SetSymptomTrueFast(Symptoms.NauseaNt, "nausea_nt", (int)(5 + Random.Shared.NextDouble() * 10));
                     }
                     else if (case_ < 0.5)
                     {
                         // Blurred Vision
                         if (IsConscious)
                         {
-                            C.SetSymptomTrue("blurredvision", (int)(5 + Random.Shared.NextDouble() * 9));
+                            C.SetSymptomTrueFast(Symptoms.BlurredVision, "blurredvision", (int)(5 + Random.Shared.NextDouble() * 9));
                         }
                     }
                     else if (case_ < 0.75)
                     {
                         // Headache
-                        if (IsConscious && !C.GetBoolStat("sedated"))
+                        if (IsConscious && !C.GetBoolStatFast(BoolStat.Sedated))
                         {
-                            C.SetSymptomTrue("headache", (int)(6 + Random.Shared.NextDouble() * 8));
+                            C.SetSymptomTrueFast(Symptoms.Headache, "headache", (int)(6 + Random.Shared.NextDouble() * 8));
                         }
                     }
                     else
@@ -4141,7 +4362,7 @@ public class NTAfflictionsToAdd
                         // Confusion
                         if (IsConscious)
                         {
-                            C.SetSymptomTrue("confusion", (int)(6 + Random.Shared.NextDouble() * 8));
+                            C.SetSymptomTrueFast(Symptoms.Confusion, "confusion", (int)(6 + Random.Shared.NextDouble() * 8));
                         }
                     }
                 }
@@ -4194,8 +4415,8 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
-                C.SetAffliction("respiratoryarrest", 100f);
+                if (C.GetGlobalStrengthFast(Slots.TriggerSymRespiratoryArrest, ID) <= 0f) return;
+                C.SetGlobalAfflictionFast(Slots.RespiratoryArrest, "respiratoryarrest", 100f);
             })
             .Build()
             );
@@ -4205,8 +4426,8 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
-                C.SetAffliction("seizure", 100f);
+                if (C.GetGlobalStrengthFast(Slots.TriggerSymSeizure, ID) <= 0f) return;
+                C.SetGlobalAfflictionFast(Slots.Seizure, "seizure", 100f);
             })
             .Build()
             );
@@ -4216,8 +4437,8 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
-                C.SetAffliction("stroke", 100f);
+                if (C.GetGlobalStrengthFast(Slots.TriggerSymStroke, ID) <= 0f) return;
+                C.SetGlobalAfflictionFast(Slots.Stroke, "stroke", 100f);
             })
             .Build()
             );
@@ -4227,8 +4448,8 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
-                C.SetAffliction("coma", 100f);
+                if (C.GetGlobalStrengthFast(Slots.TriggerSymComa, ID) <= 0f) return;
+                C.SetGlobalAfflictionFast(Slots.Coma, "coma", 100f);
             })
             .Build()
             );
@@ -4238,8 +4459,8 @@ public class NTAfflictionsToAdd
             .IsSymptom(true)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                if (C.GetAfflictionStrength(ID) <= 0) return;
-                C.SetAffliction("cardiacarrest", 100f);
+                if (C.GetGlobalStrengthFast(Slots.TriggerSymCardiacArrest, ID) <= 0f) return;
+                C.SetGlobalAfflictionFast(Slots.CardiacArrest, "cardiacarrest", 100f);
             })
             .Build()
             );
@@ -4255,11 +4476,11 @@ public class NTAfflictionsToAdd
             .SetStrengths(0,2,0)
             .SetUpdateAction((C, ID, Limb, dT) =>
             {
-                float str = C.GetAfflictionStrengthLimb(ID, Limb);
+                float str = C.GetLimbStrengthFast(Slots.Inflammation, Limb, ID);
 
-                if (str > 0)
+                if (str > 0f)
                 {
-                    C.SetAfflictionLimb(ID, Limb, str - (0.1f * dT));
+                    C.SetLimbAfflictionFast(Slots.Inflammation, ID, Limb, str - (0.1f * dT));
                 }
             })
             .Build()
@@ -4286,33 +4507,33 @@ public class NTAfflictionsToAdd
             {
                 if (!NTConfig.Hot.SurgeryTableHealsMore)
                 {
-                    C.SetAffliction(ID, 0);
+                    C.SetGlobalAfflictionFast(Slots.LayTable, ID, 0f);
                     return;
                 }
 
                 // Bed applies 45 strength and it decays by 20/s, so you need to lay down a bit. If you leave the bed it drops below this threshold and healing stops.
-                if (C.GetAfflictionStrength(ID) < 75f)
+                if (C.GetGlobalStrengthFast(Slots.LayTable, ID) < 75f)
                 {
                     return;
                 }
 
                 // Internal bleeding
-                C.AddAffliction("internalbleeding", -0.015f * dT);
+                C.AddGlobalAfflictionFast(Slots.InternalBleeding, "internalbleeding", -0.015f * dT);
 
                 // Heart damage
-                C.AddAffliction("heartdamage", -0.004f * dT);
+                C.AddGlobalAfflictionFast(Slots.HeartDamage, "heartdamage", -0.004f * dT);
 
                 // Lung damage
-                C.AddAffliction("lungdamage", -0.004f * dT);
+                C.AddGlobalAfflictionFast(Slots.LungDamage, "lungdamage", -0.004f * dT);
 
                 // Liver damage
-                C.AddAffliction("liverdamage", -0.004f * dT);
+                C.AddGlobalAfflictionFast(Slots.LiverDamage, "liverdamage", -0.004f * dT);
 
                 // Kidney Damage
-                float kidney = C.GetAfflictionStrength("kidneydamage");
+                float kidney = C.GetGlobalStrengthFast(Slots.KidneyDamage, "kidneydamage");
                 if (kidney >= 51f || kidney < 50f)
                 {
-                    C.AddAffliction("kidneydamage", -0.004f * dT);
+                    C.AddGlobalAfflictionFast(Slots.KidneyDamage, "kidneydamage", -0.004f * dT);
                 }
             })
             .Build());
@@ -4331,21 +4552,21 @@ public class NTAfflictionsToAdd
                      return;
                  }
 
-                 float str = C.GetAfflictionStrength(ID);
+                 float str = C.GetGlobalStrengthFast(Slots.HealDamage, ID);
 
                  // Basegame healing is in linear blocks. We'll adjust dynamically instead.
                  float HealAmount = 0.0009f * str * dT;
 
-                 C.AddAffliction("internalbleeding", -HealAmount);
-                 C.AddAffliction("heartdamage", -HealAmount);
-                 C.AddAffliction("lungdamage", -HealAmount);
-                 C.AddAffliction("liverdamage", -HealAmount);
+                 C.AddGlobalAfflictionFast(Slots.InternalBleeding, "internalbleeding", -HealAmount);
+                 C.AddGlobalAfflictionFast(Slots.HeartDamage, "heartdamage", -HealAmount);
+                 C.AddGlobalAfflictionFast(Slots.LungDamage, "lungdamage", -HealAmount);
+                 C.AddGlobalAfflictionFast(Slots.LiverDamage, "liverdamage", -HealAmount);
 
                  // Ensure we don't regenerate a dead kidney
-                 float kidney = C.GetAfflictionStrength("kidneydamage");
+                 float kidney = C.GetGlobalStrengthFast(Slots.KidneyDamage, "kidneydamage");
                  if (kidney >= 51f || kidney < 50f)
                  {
-                     C.AddAffliction("kidneydamage", -HealAmount);
+                     C.AddGlobalAfflictionFast(Slots.KidneyDamage, "kidneydamage", -HealAmount);
                  }
              })
              .Build());
